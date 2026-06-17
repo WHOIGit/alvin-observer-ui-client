@@ -35,12 +35,10 @@ export default function SelectExposureMode({ showLabel }) {
   const { isOwner } = useIsOwner();
   const [expModeRequested, setExpModeRequested] = useState(null);
   const labelText = "EXP MODE:";
-  //console.log(camSettings);
 
   const camera = useObservedCamera();
 
   const handleSendMessage = (event) => {
-    console.log("TARGET VALUE:", event.target.value);
     camera.setExposureMode(event.target.value);
     setExpModeRequested(event.target.value);
   };

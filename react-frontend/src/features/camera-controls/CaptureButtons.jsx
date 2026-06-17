@@ -150,7 +150,6 @@ export default function CaptureButtons() {
     setLoadingImgCapture(true);
     captureStillImage();
     // set Video Source menu to be disabled
-    console.log("disabling video source");
     dispatch(setVideoSourceEnabled(false));
 
     // add a "fake" delay to UI to show users that image capture is processing

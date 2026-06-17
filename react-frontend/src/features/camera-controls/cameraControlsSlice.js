@@ -93,7 +93,7 @@ export const cameraControlsSlice = createSlice({
     applyCommandResult: (state, action) => {
       const { kind, value, isOk } = action.payload;
       if (!isOk) {
-        console.log("ERROR Received from AIS", kind, action.payload.receipt);
+        console.error("Camera command rejected by AIS", kind, action.payload.receipt);
         return;
       }
       if (kind === COMMAND_KINDS.SELECT_CAMERA) {

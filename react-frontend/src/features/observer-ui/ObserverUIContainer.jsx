@@ -52,7 +52,6 @@ export default function ObserverUIContainer() {
   const ownStationId = useSelector(selectOwnStationId);
   const [showTopControls, setShowTopControls] = useState(false);
   const [showFullCameraControls, setShowFullCameraControls] = useState(false);
-  console.log("OBERSERV UI comp.");
 
   const handleControlToggle = () => {
     // close CameraControls if we're hiding panels

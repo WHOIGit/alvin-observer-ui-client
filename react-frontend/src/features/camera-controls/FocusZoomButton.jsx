@@ -43,10 +43,8 @@ export default function FocusZoomButton({
   const buttonClickEvent = useRef(false); //block extra stop loop on mouse up event - 29oct2024-mjs
   const loadingTime = useRef(1000); //allow different stop loading time for onClick vs onLongPress - 30oct2024-mjs
   
-  //console.log(new Date().toISOString(), "Entering FocusZoomButton - buttonID:", id, activeFocusZoomButton); //test only 24oct2024 - mjs
-  
-  //disable other zoom/focus buttons on button event - 24oct2024-mjs
-  const activeButton = useRef(null); 
+  //disable other zoom/focus buttons on button event
+  const activeButton = useRef(null);
   const activeButtonPriority = useRef(null);
   const handleActiveButton = (btn, priority) => {
     activeButton.current = btn; 
@@ -68,42 +66,31 @@ export default function FocusZoomButton({
     // add a delay to UI to block aggressive user interactions
     setLoading(true);
     setTimeout(() => {
-      handleActiveButton(null, id); //24oct2024 - mjs
-      buttonClickEvent.current = false; //29oct2024-mjs
+      handleActiveButton(null, id);
+      buttonClickEvent.current = false;
       setLoading(false);
-    }, loadingTime.current);  //was 1000 - changed 08oct2024 - mjs
+    }, loadingTime.current);
   };
 
   const btnProps = useLongPress({
     onClick: () => {
-      
-      buttonClickEvent.current = true; //29oct2024 - mjs
-      loadingTime.current = 1000; //30oct2024 - mjs
-      
-      handleActiveButton(id, id); //24oct2024 - mjs
-      //console.log(new Date().toISOString(), "FocusZoomButton - onClick - buttonID:", id, activeButton.current); //test only 24oct2024 - mjs
-
-      drive.move(controlOneStop)
+      buttonClickEvent.current = true;
+      loadingTime.current = 1000;
+      handleActiveButton(id, id);
+      drive.move(controlOneStop);
     },
 
     onLongPress: () => {
-
-      buttonClickEvent.current = true; //29oct2024 - mjs
-      loadingTime.current = 500; //30oct2024 - mjs
-
-      handleActiveButton(id, id); //24oct2024 - mjs
-      //console.log(new Date().toISOString(), "FocusZoomButton - onLongPress - buttonID:", id, activeButton.current); //test only 24oct2024 - mjs
-
-      handleZoomHold()
+      buttonClickEvent.current = true;
+      loadingTime.current = 500;
+      handleActiveButton(id, id);
+      handleZoomHold();
     },
 
     onStop: () => {
-
-      if (buttonClickEvent.current) { //29oct2024 - mjs
-        handleStop()
+      if (buttonClickEvent.current) {
+        handleStop();
       }
-
-
     },
   });
 
@@ -116,39 +103,30 @@ export default function FocusZoomButton({
       camSettings.focus_mode === FOCUS_MODES.AUTOFOCUS &&
       buttonFunction === "focus"
     ) {
-      setIsEnabled(false);      
+      setIsEnabled(false);
     } else {
-      setIsEnabled(true);      
+      setIsEnabled(true);
     }
-    
-    //console.log(new Date().toISOString(), "FocusZoomButton- UseEffect (1) - buttonFunction:", buttonFunction, isEnabled); //test only 24oct2024 - mjs
-        
   }, [buttonFunction, camSettings]);
-  
-  
-  //Enable/Disable all Focus/Zoom buttons except active button when a Focus/Zoom button is pressed - 24oct2024 - mjs 
-  useEffect(() => {     
-    
-    //console.log(new Date().toISOString(), "FocusZoomButton - useEffect (2) - buttonID:", id, activeButton.current, activeFocusZoomButton, activeButtonPriority.current); //test only 24oct2024 - mjs
-   
+  // Enable/disable all focus/zoom buttons except the active one while a
+  // focus/zoom button is pressed
+  useEffect(() => {
     if (activeFocusZoomButton === null) {
-    
-       handleActiveButton(null, null);  
-              
-       if ((camSettings.focus_mode === FOCUS_MODES.MANUAL && buttonFunction === "focus") || (buttonFunction === "zoom")) {
-         setIsEnabled(true);      
-       }
-    
-    } else {
-    
-      if (activeButtonPriority.current !== id) {
-         setIsEnabled(false);  
-      }       
-    }
- 
-  }, [activeFocusZoomButton]);
+      handleActiveButton(null, null);
 
-  //console.log(new Date().toISOString(), "Exiting FocusZoomButton - buttonID:", id, activeButton.current, activeFocusZoomButton, activeButtonPriority.current); //test only 24oct2024 - mjs
+      if (
+        (camSettings.focus_mode === FOCUS_MODES.MANUAL &&
+          buttonFunction === "focus") ||
+        buttonFunction === "zoom"
+      ) {
+        setIsEnabled(true);
+      }
+    } else {
+      if (activeButtonPriority.current !== id) {
+        setIsEnabled(false);
+      }
+    }
+  }, [activeFocusZoomButton]);
 
   return (
     <div className={classes.buttonWrapper}>

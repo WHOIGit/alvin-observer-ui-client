@@ -74,7 +74,7 @@ test("applies mirrored command results and skips high-frequency kinds", () => {
 });
 
 test("leaves state untouched on a failed command result", () => {
-  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
   const client = createMockImagingClient();
   const store = makeCameraControlsStore({
     ownStationId: STATIONS.STARBOARD,
