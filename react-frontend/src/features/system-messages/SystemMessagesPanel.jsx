@@ -109,21 +109,21 @@ export default function SystemMessagesPanel({
         <Tooltip title="Mark all read">
           <IconButton
             aria-label="Mark all system notifications read"
-            size="small"
+            size="large"
             onClick={() => dispatch(markAllSystemMessagesRead())}
             sx={{ color: "grey.300" }}
           >
-            <DoneAllIcon fontSize="small" />
+            <DoneAllIcon />
           </IconButton>
         </Tooltip>
         <Tooltip title="Clear read">
           <IconButton
             aria-label="Clear read system notifications"
-            size="small"
+            size="large"
             onClick={() => dispatch(dismissReadSystemMessages())}
             sx={{ color: "grey.300" }}
           >
-            <DeleteSweepIcon fontSize="small" />
+            <DeleteSweepIcon />
           </IconButton>
         </Tooltip>
       </Stack>
