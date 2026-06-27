@@ -11,7 +11,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import DeleteSweepIcon from "@mui/icons-material/DeleteSweep";
 import DoneAllIcon from "@mui/icons-material/DoneAll";
 import {
-  dismissReadSystemMessages,
+  dismissAllSystemMessages,
   dismissSystemMessage,
   markAllSystemMessagesRead,
   selectSystemMessages,
@@ -116,11 +116,11 @@ export default function SystemMessagesPanel({
             <DoneAllIcon fontSize="small" />
           </IconButton>
         </Tooltip>
-        <Tooltip title="Clear read">
+        <Tooltip title="Clear all">
           <IconButton
-            aria-label="Clear read system notifications"
+            aria-label="Clear all system notifications"
             size="small"
-            onClick={() => dispatch(dismissReadSystemMessages())}
+            onClick={() => dispatch(dismissAllSystemMessages())}
             sx={{ color: "grey.300" }}
           >
             <DeleteSweepIcon fontSize="small" />
