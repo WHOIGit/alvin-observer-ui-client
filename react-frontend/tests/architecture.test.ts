@@ -36,8 +36,15 @@ function offenders(pattern: RegExp): string[] {
     .map((file) => path.relative(SRC_DIR, file));
 }
 
-test("only the imaging-client library imports socket.io-client", () => {
-  expect(offenders(/from\s+["']socket\.io-client["']/)).toEqual([]);
+// alvin-vitals is a separate vehicle-health service (/vitals/), distinct from
+// the imaging-control protocol owned by imaging-client.
+const SOCKET_IO_ALLOWLIST = new Set(["lib/vitals-client.js"]);
+
+test("only the imaging-client and vitals-client libraries import socket.io-client", () => {
+  const found = offenders(/from\s+["']socket\.io-client["']/).filter(
+    (file) => !SOCKET_IO_ALLOWLIST.has(file)
+  );
+  expect(found).toEqual([]);
 });
 
 test("app code imports only the library's public entry point", () => {
@@ -47,11 +54,12 @@ test("app code imports only the library's public entry point", () => {
   );
 });
 
-// WebRTC video streaming (WHEP/RTSPtoWeb) and the host-level /restart service
-// talk to separate backend services, not the imaging-control protocol this
-// library owns.
+// WebRTC video streaming (WHEP/RTSPtoWeb), the host-level /restart service,
+// and the alvin-vitals health feed talk to separate backend services, not the
+// imaging-control protocol this library owns.
 const NETWORK_PRIMITIVE_ALLOWLIST = new Set([
   "lib/restart-client.ts",
+  "lib/vitals-client.js",
   "utils/webrtcplayer.js",
 ]);
 
