@@ -150,6 +150,7 @@ A station's connection is reference-counted. `acquire()` pins it open and return
 ### Station commands
 
 - `selectCamera(cameraId)` — switch the station's video source.
+- `requestCameraSettings(cameraId)` — make the server broadcast the camera's settings options; the legacy protocol has no dedicated request, so this re-selects the camera under the hood.
 - `record(cameraId, options)` — route the recorder to a camera and start recording. The legacy protocol requires the previously recording camera's ID on non-delegated record commands; the library resolves it from the recorder's own telemetry (`options.previousCamera` overrides). `options.as` (a `StationId`, e.g. `STATIONS.PORT`) is pilot-only delegation: the command is issued against the observer station's resources while still traveling over the pilot's connection.
 - `stopRecording(options)` — stop the recorder; accepts `as` but not `previousCamera`.
 - `takeRoute(input, output)` — connect a router input to an output (`RouterPortEntry.value` strings, e.g. `"input3"`, `"output1"`).
