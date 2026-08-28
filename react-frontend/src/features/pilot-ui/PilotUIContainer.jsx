@@ -156,7 +156,7 @@ export default function SimpleTabs() {
             <div className={classes.metaData}>
               <MetaDataDisplay />
             </div>
-            <RestartButton />
+            <RestartButton label="Restart imaging server" />
           </Toolbar>
         </AppBar>
         <TabPanel value={value} index={0}>
@@ -167,6 +167,9 @@ export default function SimpleTabs() {
         </TabPanel>
         <TabPanel value={value} index={2}>
           <SystemMessagesPanel maxHeight={520} />
+          <Box sx={{ mt: 1.5, display: "flex", justifyContent: "flex-end" }}>
+            <RestartButton label="Restart imaging server (System tab)" />
+          </Box>
         </TabPanel>
       </div>
     </>
