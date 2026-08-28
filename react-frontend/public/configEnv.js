@@ -2,12 +2,17 @@
 // Use in place of the REACT_APP style env variables.
 
 window.PILOT_MODE = false;
+window.MOCK_HEALTH = false;
 
 // Web socket endpoints by backend API version.
 window.WS_ENDPOINTS = {
   "1":   { server: "https://128.128.184.62", path: "/imaging-control/" },
   "1.5": { server: "https://128.128.184.62", path: "/api/v1.5/" },
+  vitals: { server: "https://128.128.184.62", path: "/vitals/" },
 };
+
+// REST base for the vitals GET /health fallback.
+window.VITALS_URL = "https://128.128.184.62/vitals";
 
 // sealog url for iframe
 window.SEALOG_URL = "https://sealog.whoi.edu/sealog-alvin/";
