@@ -21,7 +21,6 @@ RUN npm i npm@latest -g
 # Install all node packages
 COPY ./react-frontend/package*.json /app/
 RUN npm install --no-audit
-RUN npx update-browserslist-db@latest
 # Copy sources and build
 COPY ./react-frontend /app
 RUN npm run build
