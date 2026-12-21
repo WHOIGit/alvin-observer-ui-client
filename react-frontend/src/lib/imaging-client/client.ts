@@ -129,9 +129,12 @@ export interface PanTiltMove {
 export interface PanTiltDrive {
   /** Replace the move re-sent on each keepalive tick. */
   update(move: PanTiltMove): void;
-  /** Send the final move and stop the keepalive. */
-  end(move: PanTiltMove): void;
-  /** Stop the keepalive without sending anything (e.g. UI teardown). */
+  /**
+   * Send the final `"end"` move (synthesizing one at the last known position
+   * when omitted, e.g. on UI teardown) and stop the keepalive. Idempotent.
+   */
+  end(move?: PanTiltMove): void;
+  /** Stop the keepalive without sending anything. */
   cancel(): void;
 }
 
@@ -602,7 +605,13 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
         }),
         panTilt,
         startPanTilt: (move) => {
+          // Pin the station connection for the life of the drive so a final
+          // stop can still be sent before good-bye/disconnect even if the UI
+          // provider unmounts first.
+          const { socket, release } = pool.acquire(namespacePath, V1);
+          ensureStationListeners(socket);
           panTilt(move);
+          let lastPosition = move.position;
           // Until the first update arrives, hold-still re-sends the start
           // position as a distance-0 move (angle/direction may be absent).
           let lastMove: PanTiltMove = {
@@ -615,20 +624,38 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
             PAN_TILT_RESEND_MS
           );
           let isDone = false;
-          const finish = () => {
-            if (isDone) return;
+          const stopInterval = () => {
+            if (isDone) return false;
             isDone = true;
             clearInterval(interval);
+            return true;
           };
           return {
             update(next) {
-              if (!isDone) lastMove = next;
+              if (!isDone) {
+                lastMove = next;
+                if (next.position !== undefined) {
+                  lastPosition = next.position;
+                }
+              }
             },
             end(finalMove) {
-              finish();
-              panTilt(finalMove);
+              if (!stopInterval()) return;
+              try {
+                const stopMove: PanTiltMove =
+                  finalMove ??
+                  (lastPosition !== undefined
+                    ? { actionType: "end", position: lastPosition }
+                    : { actionType: "end" });
+                panTilt(stopMove);
+              } finally {
+                release();
+              }
             },
-            cancel: finish,
+            cancel() {
+              if (!stopInterval()) return;
+              release();
+            },
           };
         },
         captureStill: (options) =>

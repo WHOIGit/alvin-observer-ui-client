@@ -32,20 +32,39 @@ export default function Joystick() {
 
   useEffect(() => {
     // delay loading of the virtual joystick until CSS transtion ends (.4s)
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       setShowJoystick(true);
     }, 100); //was 800 - changed to be closer to zoom/focus load 07oct2024-mjs
+    return () => clearTimeout(timer);
   }, []);
 
   // The in-flight drive; the library owns the keepalive that re-sends the
   // latest move until the gesture ends.
   const driveRef = useRef(null);
+  const managerRef = useRef(null);
 
-  // Stop the keepalive if we unmount mid-gesture (without sending an end).
+  const stopActiveDrive = () => {
+    if (driveRef.current) {
+      driveRef.current.end();
+      driveRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!isEnabled) {
+      stopActiveDrive();
+      managerRef.current?.destroy();
+      managerRef.current = null;
+    }
+  }, [isEnabled]);
+
+  // Send a final stop command and tear down the nipplejs document listeners if
+  // we unmount mid-gesture (e.g. hiding Camera Controls or switching tabs).
   useEffect(
     () => () => {
-      driveRef.current?.cancel();
-      driveRef.current = null;
+      stopActiveDrive();
+      managerRef.current?.destroy();
+      managerRef.current = null;
     },
     []
   );
@@ -90,6 +109,9 @@ export default function Joystick() {
           width: "100%",
           height: 150,
           // if you pass position: 'relative', you don't need to import the stylesheet
+        }}
+        onCreated={(manager) => {
+          managerRef.current = manager;
         }}
         onStart={(evt, data) => handleJoystickEvents(evt, data)}
         onEnd={(evt, data) => handleJoystickEvents(evt, data)}

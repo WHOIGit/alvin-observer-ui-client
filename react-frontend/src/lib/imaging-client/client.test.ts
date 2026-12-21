@@ -188,6 +188,62 @@ describe("station commands", () => {
     });
   });
 
+  test("startPanTilt keeps the station connection pinned until end() sends the final stop", async () => {
+    let expectEmitFn!: (event: string) => Promise<any>;
+    createSocketIoHarness((_h, expectEmit) => {
+      expectEmitFn = expectEmit;
+    });
+
+    const client = makeClient();
+    const station = client.station("P");
+    const releaseStation = station.acquire();
+    await stationConnected(station);
+
+    const firstEmit = expectEmitFn("newCameraCommand");
+    const secondEmit = expectEmitFn("newCameraCommand");
+
+    vi.useFakeTimers();
+    try {
+      const drive = station.camera("cam-1").startPanTilt({
+        actionType: "start",
+        position: { x: 100, y: 200 },
+      });
+      drive.update({
+        actionType: "move",
+        position: { x: 145, y: 175 },
+        distance: 51,
+        angle: { radian: 0.5, degree: 28.6 },
+      });
+
+      // Releasing the caller's station reference mid-gesture must not drop the
+      // connection before end() transmits the stop command.
+      releaseStation();
+      drive.end();
+      drive.end();
+
+      const startMsg = await firstEmit;
+      expect(startMsg.args[0].action.value).toEqual({
+        actionType: "start",
+        position: { x: 100, y: 200 },
+      });
+
+      const endMsg = await secondEmit;
+      expect(endMsg.args[0].action.value).toEqual({
+        actionType: "end",
+        position: { x: 145, y: 175 },
+      });
+
+      let extraSent = false;
+      expectEmitFn("newCameraCommand").then(() => {
+        extraSent = true;
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(extraSent).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("takeRoute sends the router input/output pair", async () => {
     const h = createSocketIoHarness((h, expectEmit) => {
       h.gotCmd = expectEmit("newCameraCommand");
