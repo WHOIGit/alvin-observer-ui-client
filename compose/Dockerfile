@@ -17,7 +17,7 @@ ARG npm_config_cafile=/etc/ssl/certs/ca-certificates.crt
 
 # Install all node packages
 COPY ./react-frontend/package*.json /app/
-RUN npm install --no-audit
+RUN npm ci --no-audit
 # Copy sources and build
 COPY ./react-frontend /app
 RUN npm run build
