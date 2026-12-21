@@ -9,7 +9,7 @@ import {
 import { createSocketIoHarness } from "../../../tests/socket.io-harness";
 import { emitTo, makeCameraControlsStore } from "../../../tests/imaging-test-utils";
 import { NEW_CAMERA_COMMAND_EVENT } from "../../config.js";
-import { ACTIONS } from "../../lib/imaging-client";
+import { ACTIONS, getSharedImagingClient, STATIONS } from "../../lib/imaging-client";
 import { SOCKET_USER_SCENARIOS } from "../../../tests/socket-user-scenarios";
 import CaptureButtons from "./CaptureButtons.jsx";
 import { ObservedCameraProvider } from "./ObservedCameraProvider";
@@ -17,6 +17,7 @@ import { ObservedCameraProvider } from "./ObservedCameraProvider";
 afterEach(() => {
   // Unmount React trees created with render()
   cleanup();
+  getSharedImagingClient().close();
 });
 
 test.each(SOCKET_USER_SCENARIOS)(
@@ -153,3 +154,45 @@ test("does not render if camera is not initialized", async () => {
   expect(() => getByText("Record Source")).toThrow();
   expect(() => getByText("Still Img Capture")).toThrow();
 });
+
+test.each(["Still Img Capture", "Record Source"])(
+  "re-enables video source selection when unmounted during %s",
+  async (buttonLabel) => {
+    const user = userEvent.setup();
+    const h = createSocketIoHarness((h, expectEmit) => {
+      h.gotCmd = expectEmit(NEW_CAMERA_COMMAND_EVENT);
+    });
+
+    const allCameras = [{ camera: "cam-1", cam_name: "Cam 1" }] as any;
+    const store = makeCameraControlsStore({
+      ownStationId: STATIONS.PORT,
+      allCameras,
+      activeCamera: allCameras[0],
+      videoSourceEnabled: true,
+    });
+    store.dispatch(
+      storeCamHeartbeat({
+        stationId: STATIONS.PORT,
+        heartbeat: { focus_mode: "AF" },
+      } as any),
+    );
+
+    const view = render(
+      <Provider store={store}>
+        <ObservedCameraProvider>
+          <CaptureButtons />
+        </ObservedCameraProvider>
+      </Provider>,
+    );
+
+    await h.connected;
+    await user.click(view.getByText(buttonLabel));
+    await h.gotCmd;
+
+    expect(store.getState().cameraControls.videoSourceEnabled).toBe(false);
+
+    view.unmount();
+
+    expect(store.getState().cameraControls.videoSourceEnabled).toBe(true);
+  },
+);
