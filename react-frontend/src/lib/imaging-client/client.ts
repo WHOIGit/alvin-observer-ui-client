@@ -228,11 +228,13 @@ export interface Station {
   onRecorderHeartbeat(cb: (msg: RecorderHeartbeat) => void): Unsubscribe;
   /**
    * Fires when the station's recorder starts a new clip, with the recorded
-   * camera's display name as the recorder reports it. Detection rides the
-   * recorder heartbeat (a new filename while recording); the first
-   * heartbeat after subscribing only establishes the baseline, so a
-   * recording already in progress does not fire. The pilot's own recorder
-   * heartbeat carries no per-clip filename, so this never fires for it.
+   * camera's display name as the recorder reports it. Detection tracks the
+   * recorder heartbeat's active `(camera, filename)` pair (resetting when
+   * idle). If a recording is already underway when subscribing and no
+   * `record()` command has been issued for this station since subscribing,
+   * that initial heartbeat establishes the baseline without firing. The
+   * pilot's own recorder heartbeat carries no per-clip filename, so this
+   * never fires for it.
    */
   onRecordingStarted(cb: (camera: string) => void): Unsubscribe;
   onConnectionStatus(cb: (event: ConnectionStatusEvent) => void): Unsubscribe;
@@ -382,6 +384,10 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
     // recorder's current source.
     let latestCameraList: CameraArrayEntry[] = [];
     let latestRecorderSource: string | null = null;
+    let latestActiveRecording:
+      | { camera: string; filename: string }
+      | null
+      | undefined;
 
     // These listeners ride on whatever socket currently backs this
     // namespace, without holding a reference of their own. Sockets are
@@ -391,11 +397,16 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
     function ensureStationListeners(socket: Socket) {
       if (stationListenersAttached.has(socket)) return;
       stationListenersAttached.add(socket);
+      latestActiveRecording = undefined;
       socket.on(EVENTS.recorderHeartbeat, (msg) => {
         const heartbeat = normalizeRecorderHeartbeat(msg);
         // Only the observer-shaped heartbeat names the recorder's source.
         if ("isRecording" in heartbeat) {
           latestRecorderSource = heartbeat.camera ?? null;
+          latestActiveRecording =
+            heartbeat.isRecording && heartbeat.filename !== "none"
+              ? { camera: heartbeat.camera, filename: heartbeat.filename }
+              : null;
         }
       });
       socket.on(EVENTS.newCameraCommand, (msg: unknown) => {
@@ -713,6 +724,7 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
       },
 
       record(cameraId, options = {}) {
+        bumpRecordGeneration(options.as ?? id);
         const body: CameraCommandBody = {
           action: { name: ACTIONS.recordSource, value: cameraId },
         };
@@ -771,18 +783,50 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
       },
 
       onRecordingStarted(cb) {
-        // New-clip detection as the legacy UI did it: a heartbeat reports a
-        // filename different from the last one seen, while recording.
-        let lastFilename: string | undefined;
+        // Track the last active `(camera, filename)` state rather than raw
+        // `lastFilename`, resetting when idle so two-tick transitions (e.g.
+        // filename updating a beat before `isRecording` flips true or before
+        // `camera` updates) never swallow the new-clip edge.
+        let lastActive:
+          | { camera: string; filename: string }
+          | null
+          | undefined = latestActiveRecording;
+        const subscribedRecordGen = getRecordGeneration(id);
+
         return subscribeStation(EVENTS.recorderHeartbeat, (msg) => {
           const heartbeat = normalizeRecorderHeartbeat(msg);
           // The pilot-shaped heartbeat carries no per-clip filename.
           if (!("isRecording" in heartbeat)) return;
-          const previous = lastFilename;
-          lastFilename = heartbeat.filename;
-          if (!heartbeat.isRecording || heartbeat.filename === "none") return;
-          if (previous === undefined || previous === heartbeat.filename) return;
-          cb(heartbeat.camera);
+
+          if (!heartbeat.isRecording || heartbeat.filename === "none") {
+            lastActive = null;
+            return;
+          }
+
+          const current = {
+            camera: heartbeat.camera,
+            filename: heartbeat.filename,
+          };
+          const previous = lastActive;
+          lastActive = current;
+
+          // First heartbeat on a freshly opened connection with no pending
+          // record() request since subscribing: baseline an already-running
+          // recording instead of treating it as newly started.
+          if (
+            previous === undefined &&
+            getRecordGeneration(id) === subscribedRecordGen
+          ) {
+            return;
+          }
+          if (
+            previous != null &&
+            previous.camera === current.camera &&
+            previous.filename === current.filename
+          ) {
+            return;
+          }
+          cb(current.camera);
         });
       },
 
@@ -867,6 +911,15 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
   }
 
   const stations = new Map<StationId, Station>();
+  const recordGenerations = new Map<StationId, number>();
+
+  function getRecordGeneration(stationId: StationId): number {
+    return recordGenerations.get(stationId) ?? 0;
+  }
+
+  function bumpRecordGeneration(stationId: StationId): void {
+    recordGenerations.set(stationId, getRecordGeneration(stationId) + 1);
+  }
 
   async function encoderAction(name: string, action: string): Promise<void> {
     const endpoint = getEndpoints()?.[V1_5];
@@ -924,6 +977,7 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
     },
 
     close() {
+      recordGenerations.clear();
       pool.closeAll();
     },
   };

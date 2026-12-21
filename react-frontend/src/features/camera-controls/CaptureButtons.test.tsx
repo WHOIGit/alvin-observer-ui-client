@@ -1,6 +1,6 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import React from "react";
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Provider } from "react-redux";
 import {
@@ -196,3 +196,50 @@ test.each(["Still Img Capture", "Record Source"])(
     expect(store.getState().cameraControls.videoSourceEnabled).toBe(true);
   },
 );
+
+test("confirms recording started before the first recorder heartbeat arrives", async () => {
+  const user = userEvent.setup();
+  const h = createSocketIoHarness((h, expectEmit) => {
+    h.gotCmd = expectEmit(NEW_CAMERA_COMMAND_EVENT);
+  });
+
+  const allCameras = [{ camera: "cam-1", cam_name: "Cam 1" }] as any;
+  const store = makeCameraControlsStore({
+    ownStationId: STATIONS.PORT,
+    allCameras,
+    activeCamera: allCameras[0],
+    videoSourceEnabled: true,
+  });
+  store.dispatch(
+    storeCamHeartbeat({
+      stationId: STATIONS.PORT,
+      heartbeat: { focus_mode: "AF" },
+    } as any),
+  );
+
+  const view = render(
+    <Provider store={store}>
+      <ObservedCameraProvider>
+        <CaptureButtons />
+      </ObservedCameraProvider>
+    </Provider>,
+  );
+
+  await h.connected;
+  await user.click(view.getByText("Record Source"));
+  await h.gotCmd;
+  expect(store.getState().cameraControls.videoSourceEnabled).toBe(false);
+
+  await act(async () => {
+    emitTo(h, "/port", "RecorderHeartbeat", {
+      camera: "Cam 1",
+      recording: "true",
+      filename: "rec-file-001",
+    });
+  });
+
+  await vi.waitFor(() => {
+    expect(store.getState().cameraControls.videoSourceEnabled).toBe(true);
+  });
+  expect(store.getState().cameraControls.recorderResponseError).toBe(false);
+});

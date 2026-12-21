@@ -544,6 +544,56 @@ describe("station subscriptions", () => {
     expect(clips).toEqual(["Port Brow", "Sci Cam"]);
   });
 
+  test("onRecordingStarted fires on the first heartbeat when record() was already issued", async () => {
+    const h = createSocketIoHarness();
+    const client = makeClient();
+    const station = client.station("P");
+
+    const clips: string[] = [];
+    station.onRecordingStarted((camera) => clips.push(camera));
+    await stationConnected(station);
+
+    station.record("cam-1");
+    emitTo(h, "/port", "RecorderHeartbeat", {
+      command: "SRVP",
+      camera: "Cam 1",
+      recording: "true",
+      filename: "clip_0100.mov",
+    });
+
+    await vi.waitFor(() => expect(clips).toEqual(["Cam 1"]));
+  });
+
+  test("onRecordingStarted detects clips across multi-heartbeat transitions", async () => {
+    const h = createSocketIoHarness();
+    const client = makeClient();
+    const station = client.station("P");
+
+    const clips: string[] = [];
+    station.onRecordingStarted((camera) => clips.push(camera));
+    await stationConnected(station);
+
+    const beat = (camera: string, recording: string, filename: string) =>
+      emitTo(h, "/port", "RecorderHeartbeat", {
+        command: "SRVP",
+        camera,
+        recording,
+        filename,
+      });
+
+    // Baseline idle state.
+    beat("Cam 1", "false", "none");
+    // Filename updates a beat before recording flips true.
+    beat("Cam 1", "false", "clip_0101.mov");
+    beat("Cam 1", "true", "clip_0101.mov");
+    await vi.waitFor(() => expect(clips).toEqual(["Cam 1"]));
+
+    // Filename updates a beat before camera switches.
+    beat("Cam 1", "true", "clip_0102.mov");
+    beat("Cam 2", "true", "clip_0102.mov");
+    await vi.waitFor(() => expect(clips).toEqual(["Cam 1", "Cam 1", "Cam 2"]));
+  });
+
   test("null sentinels normalize to null; fault strings raise hasFault", async () => {
     const h = createSocketIoHarness();
 
