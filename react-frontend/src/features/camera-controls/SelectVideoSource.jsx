@@ -32,6 +32,7 @@ const useStyles = makeStyles((theme) => ({
 // How long a camera select waits for its receipt before handing control
 // back; the server's confirmation can take several seconds.
 const CONFIRM_TIMEOUT_MS = 12000;
+export const NON_OWNER_UNLOCK_DELAY_MS = 2000;
 
 export default function SelectVideoSource({ showLabel }) {
   const classes = useStyles();
@@ -44,11 +45,42 @@ export default function SelectVideoSource({ showLabel }) {
 
   const station = useObservedStation();
 
-  // Timers owned by an in-flight selection; cleared on unmount.
-  const timersRef = useRef([]);
-  useEffect(() => () => timersRef.current.forEach(clearTimeout), []);
+  const mountedRef = useRef(true);
+  const selectionIdRef = useRef(0);
+  const timersRef = useRef(new Set());
+  const videoSourceLockedRef = useRef(false);
+  const recordControlsLockedRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      for (const timerId of timersRef.current) {
+        clearTimeout(timerId);
+      }
+      timersRef.current.clear();
+      if (videoSourceLockedRef.current) {
+        videoSourceLockedRef.current = false;
+        dispatch(setVideoSourceEnabled(true));
+      }
+      if (recordControlsLockedRef.current) {
+        recordControlsLockedRef.current = false;
+        dispatch(setRecordControlsEnabled(true));
+      }
+    };
+  }, [dispatch]);
 
   const handleSendMessage = async (event) => {
+    const selectedCameraId = event.target.value;
+    const selectionId = ++selectionIdRef.current;
+
+    for (const timerId of timersRef.current) {
+      clearTimeout(timerId);
+    }
+    timersRef.current.clear();
+
+    videoSourceLockedRef.current = true;
+    recordControlsLockedRef.current = true;
     dispatch(setVideoSourceEnabled(false));
     dispatch(setRecordControlsEnabled(false));
 
@@ -56,23 +88,45 @@ export default function SelectVideoSource({ showLabel }) {
     // outcome that updates activeCamera in the store. A failed or missing
     // receipt hands control back (via the timeout) instead of wedging the
     // menu until the receipt shows up.
-    const command = station.selectCamera(event.target.value, { activeCamera });
-    await Promise.race([
-      command.catch(() => {}),
-      new Promise((resolve) => {
-        timersRef.current.push(setTimeout(resolve, CONFIRM_TIMEOUT_MS));
-      }),
-    ]);
+    const command = station.selectCamera(selectedCameraId, { activeCamera });
+    let confirmTimer;
+    try {
+      await Promise.race([
+        command.catch(() => {}),
+        new Promise((resolve) => {
+          confirmTimer = setTimeout(resolve, CONFIRM_TIMEOUT_MS);
+          timersRef.current.add(confirmTimer);
+        }),
+      ]);
+    } finally {
+      if (confirmTimer !== undefined) {
+        clearTimeout(confirmTimer);
+        timersRef.current.delete(confirmTimer);
+      }
+    }
 
+    if (!mountedRef.current || selectionId !== selectionIdRef.current) {
+      return;
+    }
+
+    videoSourceLockedRef.current = false;
     dispatch(setVideoSourceEnabled(true));
+
     if (isOwner) {
+      recordControlsLockedRef.current = false;
       dispatch(setRecordControlsEnabled(true));
     } else {
       // non-owned camera changes confirm change too fast,
       // add a "fake" delay to UI to show users that camera change is happening
-      timersRef.current.push(
-        setTimeout(() => dispatch(setRecordControlsEnabled(true)), 2000)
-      );
+      const unlockTimer = setTimeout(() => {
+        timersRef.current.delete(unlockTimer);
+        if (!mountedRef.current || selectionId !== selectionIdRef.current) {
+          return;
+        }
+        recordControlsLockedRef.current = false;
+        dispatch(setRecordControlsEnabled(true));
+      }, NON_OWNER_UNLOCK_DELAY_MS);
+      timersRef.current.add(unlockTimer);
     }
   };
 
