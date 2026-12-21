@@ -49,6 +49,7 @@ export default function CaptureButtons() {
   // The record command awaiting confirmation: its failure timer and the
   // camera it asked the recorder to switch to.
   const pendingRecordRef = useRef(null);
+  const pendingCaptureTimerRef = useRef(null);
 
   const dispatch = useDispatch();
 
@@ -73,12 +74,25 @@ export default function CaptureButtons() {
     dispatch(setVideoSourceEnabled(true));
   });
 
-  // Don't leave the failure timer running past unmount.
+  // Don't leave timers running or leave Video Source locked past unmount.
   useEffect(
     () => () => {
-      if (pendingRecordRef.current) clearTimeout(pendingRecordRef.current.timerId);
+      let lockedVideoSource = false;
+      if (pendingRecordRef.current) {
+        clearTimeout(pendingRecordRef.current.timerId);
+        pendingRecordRef.current = null;
+        lockedVideoSource = true;
+      }
+      if (pendingCaptureTimerRef.current !== null) {
+        clearTimeout(pendingCaptureTimerRef.current);
+        pendingCaptureTimerRef.current = null;
+        lockedVideoSource = true;
+      }
+      if (lockedVideoSource) {
+        dispatch(setVideoSourceEnabled(true));
+      }
     },
-    []
+    [dispatch]
   );
 
   const captureStillImage = () => {
@@ -91,6 +105,10 @@ export default function CaptureButtons() {
       // before setLoading so the button can't wedge.
       console.warn("Cannot start recording: no active camera");
       return;
+    }
+    if (pendingRecordRef.current) {
+      clearTimeout(pendingRecordRef.current.timerId);
+      pendingRecordRef.current = null;
     }
     setLoading(true);
     // The library resolves the legacy previousCamera requirement from the
@@ -112,6 +130,10 @@ export default function CaptureButtons() {
   };
 
   const handleImgCapture = () => {
+    if (pendingCaptureTimerRef.current !== null) {
+      clearTimeout(pendingCaptureTimerRef.current);
+      pendingCaptureTimerRef.current = null;
+    }
     setLoadingImgCapture(true);
     captureStillImage();
     // set Video Source menu to be disabled
@@ -119,7 +141,8 @@ export default function CaptureButtons() {
     dispatch(setVideoSourceEnabled(false));
 
     // add a "fake" delay to UI to show users that image capture is processing
-    setTimeout(() => {
+    pendingCaptureTimerRef.current = setTimeout(() => {
+      pendingCaptureTimerRef.current = null;
       setLoadingImgCapture(false);
       dispatch(setVideoSourceEnabled(true));
     }, 2000);
