@@ -11,12 +11,14 @@ import {
 import {
   selectActiveCamera,
   selectAllCameras,
+  selectCamHeartbeatData,
+  selectOwnStationId,
   selectVideoSourceEnabled,
   setRecordControlsEnabled,
   setVideoSourceEnabled,
 } from "./cameraControlsSlice";
 import { useObservedStation } from "./ObservedCameraProvider";
-import useIsOwner from "../../hooks/useIsOwner";
+import { isStationOwner } from "../../hooks/useIsOwner";
 
 const useStyles = makeStyles((theme) => ({
   formControl: {
@@ -40,10 +42,21 @@ export default function SelectVideoSource({ showLabel }) {
   const activeCamera = useSelector(selectActiveCamera);
   const videoSourceEnabled = useSelector(selectVideoSourceEnabled);
   const cameras = useSelector(selectAllCameras);
-  const { isOwner } = useIsOwner();
+  const ownStationId = useSelector(selectOwnStationId);
+  const camHeartbeat = useSelector(selectCamHeartbeatData);
   const labelText = "SOURCE:";
 
   const station = useObservedStation();
+
+  // Keep latest slices in refs so the post-receipt continuation checks
+  // ownership against the newly selected camera rather than closing over
+  // pre-selection ownership.
+  const camerasRef = useRef(cameras);
+  camerasRef.current = cameras;
+  const ownStationIdRef = useRef(ownStationId);
+  ownStationIdRef.current = ownStationId;
+  const camHeartbeatRef = useRef(camHeartbeat);
+  camHeartbeatRef.current = camHeartbeat;
 
   const mountedRef = useRef(true);
   const selectionIdRef = useRef(0);
@@ -69,6 +82,18 @@ export default function SelectVideoSource({ showLabel }) {
       }
     };
   }, [dispatch]);
+
+  const isSelectedCameraOwned = (selectedCameraId) => {
+    const entry = camerasRef.current.find(
+      (item) => item.camera === selectedCameraId
+    );
+    const rawOwner =
+      entry?.owner ??
+      (camHeartbeatRef.current?.camera === selectedCameraId
+        ? camHeartbeatRef.current?.owner
+        : null);
+    return isStationOwner(ownStationIdRef.current, rawOwner);
+  };
 
   const handleSendMessage = async (event) => {
     const selectedCameraId = event.target.value;
@@ -112,7 +137,7 @@ export default function SelectVideoSource({ showLabel }) {
     videoSourceLockedRef.current = false;
     dispatch(setVideoSourceEnabled(true));
 
-    if (isOwner) {
+    if (isSelectedCameraOwned(selectedCameraId)) {
       recordControlsLockedRef.current = false;
       dispatch(setRecordControlsEnabled(true));
     } else {
