@@ -22,4 +22,3 @@ window.STBD_RECORDER_VIDEO = "stbd_rec";
 window.PILOT_VIDEO = "pilot";
 window.PILOT_SMALL_VIDEO = "pilot_small";
 
-/*
