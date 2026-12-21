@@ -15,9 +15,6 @@ WORKDIR /app
 # && update-ca-certificates
 ARG npm_config_cafile=/etc/ssl/certs/ca-certificates.crt 
 
-# Update NPM to latest version
-RUN npm i npm@latest -g
-
 # Install all node packages
 COPY ./react-frontend/package*.json /app/
 RUN npm install --no-audit
