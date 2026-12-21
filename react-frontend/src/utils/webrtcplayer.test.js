@@ -20,16 +20,20 @@ function playerWithFrozenStats() {
   return player;
 }
 
-function setVisibility(state) {
+function setHidden(hidden) {
+  Object.defineProperty(document, "hidden", {
+    value: hidden,
+    configurable: true,
+  });
   Object.defineProperty(document, "visibilityState", {
-    value: state,
+    value: hidden ? "hidden" : "visible",
     configurable: true,
   });
 }
 
 describe("media-progress watchdog", () => {
-  beforeEach(() => setVisibility("visible"));
-  afterEach(() => setVisibility("visible"));
+  beforeEach(() => setHidden(false));
+  afterEach(() => setHidden(false));
 
   it("reconnects when frames stop advancing while visible", async () => {
     const player = playerWithFrozenStats();
@@ -44,7 +48,7 @@ describe("media-progress watchdog", () => {
   it("does not reconnect while the tab is hidden", async () => {
     // iOS stops decoding on lock/background; the counters freeze regardless.
     const player = playerWithFrozenStats();
-    setVisibility("hidden");
+    setHidden(true);
 
     for (let i = 0; i < STALL_LIMIT * 4; i += 1) {
       await player.checkMediaProgress();
@@ -58,11 +62,11 @@ describe("media-progress watchdog", () => {
     const player = playerWithFrozenStats();
     await player.checkMediaProgress();
 
-    setVisibility("hidden");
+    setHidden(true);
     await player.checkMediaProgress();
     expect(player.lastSample).toBeNull();
 
-    setVisibility("visible");
+    setHidden(false);
     await player.checkMediaProgress();
     expect(player.stalledChecks).toBe(0);
     expect(player.scheduleReconnect).not.toHaveBeenCalled();
