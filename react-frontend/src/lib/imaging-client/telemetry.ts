@@ -1,15 +1,19 @@
 /**
  * Telemetry payloads as delivered by the client's channels: the wire
  * messages with their boolean-ish string fields ("y"/"n", "true"/"false")
- * normalized to real booleans, and the camera-settings fields normalized
- * from their null sentinels ('NULL_PORT_ISO', 'null') and driver-fault
- * strings to `string | null` plus a hasFault predicate. These are the
- * public shapes consumers program against; the raw encodings stay in
+ * normalized to real booleans, station owner strings ("pilot"/"port"/"stbd"/
+ * "none") normalized to `StationId | null`, and the camera-settings fields
+ * normalized from their null sentinels ('NULL_PORT_ISO', 'null') and
+ * driver-fault strings to `string | null` plus a hasFault predicate. These are
+ * the public shapes consumers program against; the raw encodings stay in
  * wire.ts.
  */
 
+import { normalizeStationId } from "./protocol";
+import type { StationId } from "./protocol";
 import type {
   CamHeartbeat as WireCamHeartbeat,
+  CameraArrayEntry as WireCameraArrayEntry,
   CameraSettingsPayload as WireCameraSettingsPayload,
   RecorderHeartbeat as WireRecorderHeartbeat,
   RecorderHeartbeatObserver as WireRecorderHeartbeatObserver,
@@ -21,6 +25,7 @@ export interface CamHeartbeat
     WireCamHeartbeat,
     | "pantilt"
     | "camctrl"
+    | "owner"
     | "iso"
     | "shutter"
     | "iris"
@@ -33,6 +38,8 @@ export interface CamHeartbeat
   hasPanTilt: boolean;
   /** Whether this station may control the selected camera (wire: camctrl). */
   isControllable: boolean;
+  /** Station that owns the selected camera, or null when unowned. */
+  owner: StationId | null;
   /** Camera settings; null when the camera doesn't report the setting. */
   iso: string | null;
   shutter: string | null;
@@ -57,6 +64,10 @@ export interface CamHeartbeat
   };
   /** Whether any settings field carried a driver-fault value. */
   hasFault: boolean;
+}
+
+export interface CameraListEntry extends Omit<WireCameraArrayEntry, "owner"> {
+  owner: StationId | null;
 }
 
 /** Normalized shape of the onCameraSettings channel's payload. */
@@ -128,6 +139,7 @@ export function normalizeCamHeartbeat(message: WireCamHeartbeat): CamHeartbeat {
   const {
     pantilt,
     camctrl,
+    owner,
     iso,
     shutter,
     iris,
@@ -156,6 +168,7 @@ export function normalizeCamHeartbeat(message: WireCamHeartbeat): CamHeartbeat {
     ...rest,
     hasPanTilt: yesNo(pantilt),
     isControllable: yesNo(camctrl),
+    owner: normalizeStationId(owner),
     iso: normalizeSetting(iso),
     shutter: normalizeSetting(shutter),
     iris: normalizeSetting(iris),
@@ -172,6 +185,15 @@ export function normalizeCamHeartbeat(message: WireCamHeartbeat): CamHeartbeat {
     heartbeat.capture_interval = normalizeSetting(capture_interval);
   }
   return heartbeat;
+}
+
+export function normalizeCameraList(
+  entries: WireCameraArrayEntry[]
+): CameraListEntry[] {
+  return entries.map((entry) => ({
+    ...entry,
+    owner: normalizeStationId(entry.owner),
+  }));
 }
 
 export function normalizeCameraSettings(

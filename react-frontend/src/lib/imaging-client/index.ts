@@ -51,6 +51,7 @@ export type { StationId, StationIdInput, StationInfo } from "./protocol";
 
 export type {
   CamHeartbeat,
+  CameraListEntry,
   CameraSettings,
   RecorderHeartbeat,
   RecorderHeartbeatObserver,

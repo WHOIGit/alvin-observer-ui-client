@@ -47,11 +47,13 @@ import type {
 } from "./wire";
 import {
   normalizeCamHeartbeat,
+  normalizeCameraList,
   normalizeCameraSettings,
   normalizeRecorderHeartbeat,
 } from "./telemetry";
 import type {
   CamHeartbeat,
+  CameraListEntry,
   CameraSettings,
   RecorderHeartbeat,
 } from "./telemetry";
@@ -237,7 +239,7 @@ export interface Station {
    */
   onRecordingStarted(cb: (camera: string) => void): Unsubscribe;
   onConnectionStatus(cb: (event: ConnectionStatusEvent) => void): Unsubscribe;
-  onCameraList(cb: (cameras: CameraArrayEntry[]) => void): Unsubscribe;
+  onCameraList(cb: (cameras: CameraListEntry[]) => void): Unsubscribe;
   onRouterInputs(cb: (inputs: RouterPortEntry[]) => void): Unsubscribe;
   onRouterOutputs(cb: (outputs: RouterPortEntry[]) => void): Unsubscribe;
   onCameraSettings(cb: (msg: CameraSettings) => void): Unsubscribe;
@@ -908,7 +910,7 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
       onCameraList(cb) {
         return onCommandMessage(
           (msg) => "camera_array" in msg,
-          (msg) => cb(msg.camera_array)
+          (msg) => cb(normalizeCameraList(msg.camera_array))
         );
       },
 
