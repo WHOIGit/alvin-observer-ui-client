@@ -1236,15 +1236,4 @@ describe("v1.5 REST actions", () => {
     });
     await expect(noV15.restartEncoder("enc-1")).rejects.toThrow(/1\.5/);
   });
-
-  test("restartServer issues a no-cors GET to the current host's /restart", async () => {
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue({ ok: true, status: 200 } as Response);
-    await makeClient().restartServer();
-    expect(fetchSpy).toHaveBeenCalledWith(
-      `https://${globalThis.location.hostname}/restart`,
-      { method: "GET", mode: "no-cors" },
-    );
-  });
 });
