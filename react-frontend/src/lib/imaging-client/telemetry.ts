@@ -15,10 +15,16 @@ import type {
   CamHeartbeat as WireCamHeartbeat,
   CameraArrayEntry as WireCameraArrayEntry,
   CameraSettingsPayload as WireCameraSettingsPayload,
+  NavHeartbeat,
   RecorderHeartbeat as WireRecorderHeartbeat,
   RecorderHeartbeatObserver as WireRecorderHeartbeatObserver,
   RecorderHeartbeatPilot as WireRecorderHeartbeatPilot,
+  RouterPortEntry,
+  SensorHeartbeat,
+  SystemMessage,
 } from "./wire";
+
+export type { NavHeartbeat, RouterPortEntry, SensorHeartbeat, SystemMessage };
 
 export interface CamHeartbeat
   extends Omit<
