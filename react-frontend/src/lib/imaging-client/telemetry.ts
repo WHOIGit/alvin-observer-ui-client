@@ -95,18 +95,20 @@ export interface CameraSettings {
 }
 
 export interface RecorderHeartbeatObserver
-  extends Omit<WireRecorderHeartbeatObserver, "recording"> {
+  extends Omit<WireRecorderHeartbeatObserver, "recording" | "filename"> {
   isRecording: boolean;
+  filename: string | null;
 }
 
 export interface RecorderHeartbeatPilot
   extends Omit<
     WireRecorderHeartbeatPilot,
-    "port_recording" | "stbd_recording" | "processing_complete"
+    "port_recording" | "stbd_recording" | "processing_complete" | "filename"
   > {
   isPortRecording: boolean;
   isStbdRecording: boolean;
   isProcessingComplete: boolean;
+  filename: null;
 }
 
 export type RecorderHeartbeat = RecorderHeartbeatObserver | RecorderHeartbeatPilot;
@@ -230,18 +232,26 @@ export function normalizeRecorderHeartbeat(
   message: WireRecorderHeartbeat
 ): RecorderHeartbeat {
   if ("port_recording" in message || "stbd_recording" in message) {
-    const { port_recording, stbd_recording, processing_complete, ...rest } =
-      message as WireRecorderHeartbeatPilot;
+    const {
+      port_recording,
+      stbd_recording,
+      processing_complete,
+      filename: _filename,
+      ...rest
+    } = message as WireRecorderHeartbeatPilot;
     return {
       ...rest,
       isPortRecording: boolString(port_recording),
       isStbdRecording: boolString(stbd_recording),
       isProcessingComplete: boolString(processing_complete),
+      filename: null,
     };
   }
-  const { recording, ...rest } = message as WireRecorderHeartbeatObserver;
+  const { recording, filename, ...rest } =
+    message as WireRecorderHeartbeatObserver;
   return {
     ...rest,
     isRecording: boolString(recording),
+    filename: filename === "none" ? null : filename,
   };
 }

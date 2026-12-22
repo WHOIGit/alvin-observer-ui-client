@@ -888,11 +888,15 @@ describe("station subscriptions", () => {
       isControllable: false,
       owner: STATIONS.PILOT,
     });
-    expect(recSeen[0]).toMatchObject({ isRecording: true });
+    expect(recSeen[0]).toMatchObject({
+      isRecording: true,
+      filename: "clip_0001.mov",
+    });
     expect(recSeen[1]).toMatchObject({
       isPortRecording: true,
       isStbdRecording: false,
       isProcessingComplete: false,
+      filename: null,
     });
   });
 
