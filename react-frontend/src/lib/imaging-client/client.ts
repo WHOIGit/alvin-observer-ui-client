@@ -441,6 +441,7 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
 
         const result: CommandResult = {
           kind: pending.kind,
+          // FIXME: Wire leak - see CommandResult.value.
           value: pending.payload.action?.value,
           isOk: receipt.receipt?.status === "OK",
           eventId: receipt.eventId,
