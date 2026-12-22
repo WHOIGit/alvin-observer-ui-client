@@ -1,7 +1,7 @@
 import React from "react";
 import makeStyles from "@mui/styles/makeStyles";
 import bombIcon from "../../images/bomb.png";
-import { getSharedImagingClient } from "../../lib/imaging-client";
+import { useImagingClient } from "../../hooks/useImagingClient";
 
 // How long the button must be held before the restart fires.
 const HOLD_MS = 5000;
@@ -143,6 +143,7 @@ const useStyles = makeStyles(() => ({
 
 export default function RestartButton() {
   const classes = useStyles();
+  const client = useImagingClient();
   const [progress, setProgress] = React.useState(0); // 0..1
   const [hintVisible, setHintVisible] = React.useState(false);
   const [sparksOn, setSparksOn] = React.useState(false); // sparks (after 7s hold)
@@ -178,13 +179,13 @@ export default function RestartButton() {
     if (firedRef.current) return;
     firedRef.current = true;
     setProgress(1);
-    getSharedImagingClient()
+    client
       .restartServer()
       .catch(() => {})
       .finally(() => {
         window.location.reload();
       });
-  }, []);
+  }, [client]);
 
   const showHint = React.useCallback(() => {
     setHintVisible(true);

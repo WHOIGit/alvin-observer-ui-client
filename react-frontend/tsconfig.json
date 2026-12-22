@@ -20,5 +20,10 @@
       ]
     }
   },
-  "include": ["src/lib/**/*.ts", "tests/architecture.test.ts"]
+  "include": [
+    "src/lib/**/*.ts",
+    "tests/architecture.test.ts",
+    "tests/mock-imaging-client.ts",
+    "tests/renderWithProviders.tsx"
+  ]
 }
