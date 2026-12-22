@@ -137,6 +137,12 @@ export default class WebRtcPlayer {
     if (this.closed || !this.webrtc) return;
     // Only meaningful once the transport claims to be up.
     if (this.webrtc.connectionState !== "connected") return;
+    // Baseline is dropped so the first poll after a resume starts fresh.
+    if (document.hidden) {
+      this.lastSample = null;
+      this.stalledChecks = 0;
+      return;
+    }
     if (typeof this.webrtc.getStats !== "function") return;
 
     let frames = null;
