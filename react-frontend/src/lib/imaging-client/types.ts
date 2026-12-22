@@ -23,6 +23,8 @@ export type Unsubscribe = () => void;
 export interface CommandResult {
   /** Which semantic method issued the command; null for Station.send(). */
   kind: CommandKind | null;
+  // FIXME: Wire leak - this is the encoded v1 action value (e.g. "TC:3" for
+  // a continuous zoom, "ONE_PUSH_TRIGGER", "ST"), not the caller's argument.
   /** The action value as sent (e.g. the requested ISO). */
   value: unknown;
   /** True when the server's receipt status was "OK". */

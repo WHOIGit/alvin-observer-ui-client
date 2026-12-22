@@ -24,8 +24,12 @@ import type {
   SystemMessage,
 } from "./wire";
 
+// FIXME: Wire leak - SensorHeartbeat is the raw wire type, including its
+// v1 envelope `command` ("SSD").
 export type { NavHeartbeat, RouterPortEntry, SensorHeartbeat, SystemMessage };
 
+// FIXME: Wire leak - inherits the raw v1 envelope fields `command`
+// ("SOVP"/"SOVS"/"SOPL") and `action` from the wire type.
 export interface CamHeartbeat
   extends Omit<
     WireCamHeartbeat,
@@ -94,12 +98,14 @@ export interface CameraSettings {
   hasFault: boolean;
 }
 
+// FIXME: Wire leak - inherits the raw v1 envelope `command` ("SRVP"/"SRVS").
 export interface RecorderHeartbeatObserver
   extends Omit<WireRecorderHeartbeatObserver, "recording" | "filename"> {
   isRecording: boolean;
   filename: string | null;
 }
 
+// FIXME: Wire leak - inherits the raw v1 envelope `command` ("SRPL").
 export interface RecorderHeartbeatPilot
   extends Omit<
     WireRecorderHeartbeatPilot,
