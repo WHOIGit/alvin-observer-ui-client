@@ -59,3 +59,17 @@ test.each([
     expect(store.getState().cameraControls.camHeartbeats.PL).toBeUndefined();
   }
 );
+
+test("opens no connection when ownStationId is unset and no station is given", async () => {
+  const h = createSocketIoHarness();
+  let connected = false;
+  h.connected.then(() => {
+    connected = true;
+  });
+
+  const store = makeCameraControlsStore({ ownStationId: null as any });
+  renderWithProviders(<CamHeartbeatListener />, { store });
+
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(connected).toBe(false);
+});
