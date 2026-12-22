@@ -40,10 +40,6 @@ import type {
   CameraArrayEntry,
   CameraCommandBody,
   CommandReceipt,
-  NavHeartbeat,
-  RouterPortEntry,
-  SensorHeartbeat,
-  SystemMessage,
 } from "./wire";
 import {
   normalizeCamHeartbeat,
@@ -55,7 +51,11 @@ import type {
   CamHeartbeat,
   CameraListEntry,
   CameraSettings,
+  NavHeartbeat,
   RecorderHeartbeat,
+  RouterPortEntry,
+  SensorHeartbeat,
+  SystemMessage,
 } from "./telemetry";
 
 const V1 = "1";

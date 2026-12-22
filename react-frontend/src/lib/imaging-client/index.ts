@@ -53,9 +53,13 @@ export type {
   CamHeartbeat,
   CameraListEntry,
   CameraSettings,
+  NavHeartbeat,
   RecorderHeartbeat,
   RecorderHeartbeatObserver,
   RecorderHeartbeatPilot,
+  RouterPortEntry,
+  SensorHeartbeat,
+  SystemMessage,
 } from "./telemetry";
 
 export type {
