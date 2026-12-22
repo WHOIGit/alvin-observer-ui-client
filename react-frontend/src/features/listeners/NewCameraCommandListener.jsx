@@ -23,7 +23,7 @@ import {
 export default function NewCameraCommandListener({ station = null }) {
   const dispatch = useDispatch();
   const ownStationId = useSelector(selectOwnStationId);
-  const stationId = station || ownStationId;
+  const stationId = station ?? ownStationId;
 
   useCameraSettings(stationId, (message) => dispatch(changeCurrentCamData(message)));
   useCameraList(stationId, (cameras) => dispatch(setAllCameras(cameras)));

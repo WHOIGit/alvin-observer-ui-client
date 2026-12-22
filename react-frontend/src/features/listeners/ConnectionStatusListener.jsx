@@ -1,7 +1,6 @@
-import { useMemo, useRef } from "react";
+import { useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useConnectionStatus } from "../../hooks/useImagingClient";
-import { getStationInfo } from "../../lib/imaging-client";
 import { selectOwnStationId } from "../camera-controls/cameraControlsSlice";
 import {
   addSystemMessage,
@@ -21,10 +20,7 @@ const STATION_LABELS = {
 export default function ConnectionStatusListener({ station = null }) {
   const dispatch = useDispatch();
   const ownStationId = useSelector(selectOwnStationId);
-  const stationInfo = useMemo(
-    () => getStationInfo(station || ownStationId),
-    [station, ownStationId]
-  );
+  const targetStationId = station ?? ownStationId;
 
   // Refs so the handler can track transitions without re-subscribing: only
   // post a "lost connection" once per outage, and only post a recovery
@@ -33,10 +29,10 @@ export default function ConnectionStatusListener({ station = null }) {
   const lossActiveRef = useRef(false);
   const everConnectedRef = useRef(false);
 
-  useConnectionStatus(station || ownStationId, ({ status }) => {
-    const label =
-      STATION_LABELS[stationInfo.stationId] || stationInfo.stationId;
-    const lossId = `connection-loss:${stationInfo.stationId}`;
+  useConnectionStatus(targetStationId, ({ status }) => {
+    if (!targetStationId) return;
+    const label = STATION_LABELS[targetStationId] || targetStationId;
+    const lossId = `connection-loss:${targetStationId}`;
 
     if (status === "connected") {
       const wasLost = lossActiveRef.current;
@@ -46,7 +42,7 @@ export default function ConnectionStatusListener({ station = null }) {
       dispatch(dismissSystemMessage(lossId));
       dispatch(
         addSystemMessage({
-          correlation_id: `connection-restored:${stationInfo.stationId}`,
+          correlation_id: `connection-restored:${targetStationId}`,
           message: `Reconnected to imaging server (${label})`,
           level: "INFO",
           source: "connection",
