@@ -21,13 +21,20 @@ export type StationId = (typeof STATIONS)[keyof typeof STATIONS];
 /** Anything accepted where a station is expected: "P", "port", "/stbd", ... */
 export type StationIdInput = StationId | string | null | undefined;
 
+export const WS_SERVER_NAMESPACE_PORT = "port";
+export const WS_SERVER_NAMESPACE_STARBOARD = "stbd";
+export const WS_SERVER_NAMESPACE_PILOT = "pilot";
+
 export const NAMESPACE_ROOT = "/";
 export const NAMESPACE_SYSTEM = "/system";
+export const NAMESPACE_PORT = `/${WS_SERVER_NAMESPACE_PORT}`;
+export const NAMESPACE_STARBOARD = `/${WS_SERVER_NAMESPACE_STARBOARD}`;
+export const NAMESPACE_PILOT = `/${WS_SERVER_NAMESPACE_PILOT}`;
 
 const STATION_TO_NAMESPACE: Record<StationId, string> = {
-  [STATIONS.PORT]: "port",
-  [STATIONS.STARBOARD]: "stbd",
-  [STATIONS.PILOT]: "pilot",
+  [STATIONS.PORT]: WS_SERVER_NAMESPACE_PORT,
+  [STATIONS.STARBOARD]: WS_SERVER_NAMESPACE_STARBOARD,
+  [STATIONS.PILOT]: WS_SERVER_NAMESPACE_PILOT,
 };
 
 const STATION_TO_COMMAND: Record<StationId, string> = {
