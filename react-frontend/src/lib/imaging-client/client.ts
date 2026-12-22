@@ -548,17 +548,22 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
           { action: { name: ACTIONS.focusControl, value: control } },
           context
         );
-      const zoom = (control: ZoomControl | string, speed?: number) =>
-        sendCommand(
+      const zoom = (control: ZoomControl | string, speed?: number) => {
+        const isContinuous =
+          control === ZOOM_CONTROLS.TELEPHOTO_CONTINUOUS ||
+          control === ZOOM_CONTROLS.WIDE_CONTINUOUS;
+        return sendCommand(
           COMMAND_KINDS.ZOOM,
           {
             action: {
               name: ACTIONS.zoomControl,
-              value: speed != null ? `${control}:${speed}` : control,
+              value:
+                isContinuous && speed != null ? `${control}:${speed}` : control,
             },
           },
           context
         );
+      };
       const panTilt = (value: unknown) =>
         sendCommand(
           COMMAND_KINDS.PAN_TILT,
