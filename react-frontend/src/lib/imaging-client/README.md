@@ -179,14 +179,17 @@ interface CameraHandle {
   triggerOnePushWhiteBalance(): SentCommand;      // fires an armed ONE_PUSH
   focus(control: FocusControl | string): SentCommand;
   zoom(control: ZoomControl | string, speed?: number): SentCommand;
+  drive(kind: DriveKind): CameraDrive;
   panTilt(value: unknown): SentCommand;           // nipplejs-shaped move descriptor
+  startPanTilt(move: PanTiltMove): PanTiltDrive;  // 10 Hz keepalive until end()/cancel()
   captureStill(options?: { transferImage?: boolean }): SentCommand;
   setCaptureInterval(seconds: string): SentCommand; // "0" stops
 }
 ```
 
 - ISO / shutter / iris values are the option strings the camera reports via `onCameraSettings` (e.g. `"400"`, `"1/60"`).
-- `focus` / `zoom` take a `FOCUS_CONTROLS` / `ZOOM_CONTROLS` value; the `*_CONTINUOUS` controls start a move that runs until `STOP`. `zoom`'s optional `speed` applies only to continuous controls.
+- `focus` / `zoom` take a `FOCUS_CONTROLS` / `ZOOM_CONTROLS` value; the `*_CONTINUOUS` controls start a move that runs until `STOP`. `zoom`'s optional `speed` applies only to continuous controls. `drive("focus" | "zoom")` pairs `move(control, speed?)` with a delayed `stop()` for that drive so focus and zoom stops can never be mispaired.
+- `startPanTilt(move)` pins the station connection and re-sends the latest move every 100 ms until `drive.end(finalMove?)` (which transmits the final `"end"` move) or `drive.cancel()`.
 - One-push white balance is a two-step gesture: arm it with `setWhiteBalance(WHITE_BALANCE_MODES.ONE_PUSH)`, fire it with `triggerOnePushWhiteBalance()`.
 - `captureStill()` triggers a single capture now; `setCaptureInterval(seconds)` sets the recurring interval (`"0"` stops it). Both ride the same `SIC` wire action, differing only in the value shape the library builds.
 
@@ -352,7 +355,7 @@ Name stations with `STATIONS.PORT` / `STATIONS.STARBOARD` / `STATIONS.PILOT` rat
 The hooks live in `src/hooks/useImagingClient.js` (outside the library, which is React-free) and are the way components should consume this API.
 
 ```js
-useImagingClient() // the shared ImagingClient
+useImagingClient() // the shared ImagingClient (or injected via <ImagingClientProvider client={...}>)
 ```
 
 Components that drive the observed camera don't derive their target themselves. `ObservedCameraProvider` (`src/features/camera-controls/ObservedCameraProvider.jsx`) scopes a subtree to one station: with no props it observes the console's own station (from Redux, currying the interactive camera selection); with `station={STATIONS.PORT}` it observes a mirrored station, currying that station's heartbeat-reported camera. It pins the station's connection and provides a memoized identity that changes only when the station or camera selection changes — never at telemetry frequency:
