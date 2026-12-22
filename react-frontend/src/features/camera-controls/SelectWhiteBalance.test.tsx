@@ -2,104 +2,102 @@ import { afterEach, expect, test } from "vitest";
 import React from "react";
 import { cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createSocketIoHarness } from "../../../tests/socket.io-harness";
+import {
+  createFakeImagingClient,
+  STATION_SCENARIOS,
+} from "../../../tests/fake-imaging-client";
 import { makeCameraControlsStore } from "../../../tests/imaging-test-utils";
-import { NEW_CAMERA_COMMAND_EVENT } from "../../config.js";
-import { ACTIONS, WHITE_BALANCE_ONE_PUSH_TRIGGER } from "../../lib/imaging-client";
-import { SOCKET_USER_SCENARIOS } from "../../../tests/socket-user-scenarios";
+import { renderWithProviders } from "../../../tests/renderWithProviders";
+import { STATIONS, WHITE_BALANCE_MODES } from "../../lib/imaging-client";
 import SelectWhiteBalance from "./SelectWhiteBalance.jsx";
 import { ObservedCameraProvider } from "./ObservedCameraProvider";
-import { renderWithProviders } from "../../../tests/renderWithProviders";
 
 afterEach(() => {
   cleanup();
 });
 
-test.each(SOCKET_USER_SCENARIOS)(
-  "emits WB change payload on select ($name)",
+test.each(STATION_SCENARIOS)(
+  "invokes setWhiteBalance on the observed camera on select ($name)",
   async (scenario) => {
     const user = userEvent.setup();
-    const h = createSocketIoHarness((h, expectEmit) => {
-      h.gotCmd = expectEmit(NEW_CAMERA_COMMAND_EVENT);
-    });
+    const client = createFakeImagingClient();
 
     const store = makeCameraControlsStore({
       ownStationId: scenario.stationId,
-      camHeartbeats: { [scenario.stationId]: { white_balance: "INDOOR" } },
+      activeCamera: { camera: "cam-1", cam_name: "Cam 1" } as any,
+      camHeartbeats: {
+        [scenario.stationId]: { white_balance: WHITE_BALANCE_MODES.INDOOR },
+      },
     });
 
     const { getByRole, getByText } = renderWithProviders(
       <ObservedCameraProvider>
         <SelectWhiteBalance showLabel={true} />
       </ObservedCameraProvider>,
-      { store },
+      { store, client },
     );
 
-    await h.connected;
     await user.click(getByRole("combobox"));
-    await user.click(getByText("AUTO"));
+    await user.click(getByText(WHITE_BALANCE_MODES.AUTO));
 
-    const { namespace, args } = await h.gotCmd;
-    expect(namespace).toBe(scenario.namespace);
-    expect(args[0]).toEqual({
-      eventId: expect.any(String),
-      timestamp: expect.any(String),
-      camera: null,
-      command: scenario.cameraCommand,
-      action: { name: ACTIONS.whiteBalance, value: "AUTO" },
-    });
+    expect(client.commands).toHaveLength(1);
+    expect(client.station(scenario.stationId).commands).toEqual([
+      expect.objectContaining({
+        stationId: scenario.stationId,
+        cameraId: "cam-1",
+        method: "setWhiteBalance",
+        value: WHITE_BALANCE_MODES.AUTO,
+      }),
+    ]);
   },
 );
 
-test.each(SOCKET_USER_SCENARIOS)(
-  "emits WB one-push payload on button ($name)",
+test.each(STATION_SCENARIOS)(
+  "invokes triggerOnePushWhiteBalance on button click in one-push mode ($name)",
   async (scenario) => {
     const user = userEvent.setup();
-    const h = createSocketIoHarness((h, expectEmit) => {
-      h.gotCmd = expectEmit(NEW_CAMERA_COMMAND_EVENT);
-    });
+    const client = createFakeImagingClient();
 
     const store = makeCameraControlsStore({
       ownStationId: scenario.stationId,
-      camHeartbeats: { [scenario.stationId]: { white_balance: "ONE_PUSH_WB" } },
+      activeCamera: { camera: "cam-1", cam_name: "Cam 1" } as any,
+      camHeartbeats: {
+        [scenario.stationId]: { white_balance: WHITE_BALANCE_MODES.ONE_PUSH },
+      },
     });
 
     const { getByText } = renderWithProviders(
       <ObservedCameraProvider>
         <SelectWhiteBalance showLabel={true} />
       </ObservedCameraProvider>,
-      { store },
+      { store, client },
     );
 
-    await h.connected;
     await user.click(getByText("WB One Push"));
 
-    const { namespace, args } = await h.gotCmd;
-    expect(namespace).toBe(scenario.namespace);
-    expect(args[0]).toEqual({
-      eventId: expect.any(String),
-      timestamp: expect.any(String),
-      camera: null,
-      command: scenario.cameraCommand,
-      action: {
-        name: ACTIONS.whiteBalance,
-        value: WHITE_BALANCE_ONE_PUSH_TRIGGER,
-      },
-    });
+    expect(client.commands).toHaveLength(1);
+    expect(client.station(scenario.stationId).commands).toEqual([
+      expect.objectContaining({
+        stationId: scenario.stationId,
+        cameraId: "cam-1",
+        method: "triggerOnePushWhiteBalance",
+      }),
+    ]);
   },
 );
 
 test("renders with an empty selection when the camera reports no white balance", () => {
+  const client = createFakeImagingClient();
   const store = makeCameraControlsStore({
-    ownStationId: "PL",
-    camHeartbeats: { PL: { white_balance: null } },
+    ownStationId: STATIONS.PILOT,
+    camHeartbeats: { [STATIONS.PILOT]: { white_balance: null } },
   });
 
   const { getByRole, queryByText } = renderWithProviders(
     <ObservedCameraProvider>
       <SelectWhiteBalance showLabel={true} />
     </ObservedCameraProvider>,
-    { store },
+    { store, client },
   );
 
   expect(getByRole("combobox")).toBeTruthy();

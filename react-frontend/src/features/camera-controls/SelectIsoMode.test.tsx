@@ -2,31 +2,33 @@ import { afterEach, expect, test } from "vitest";
 import React from "react";
 import { cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createSocketIoHarness } from "../../../tests/socket.io-harness";
+import {
+  createFakeImagingClient,
+  STATION_SCENARIOS,
+} from "../../../tests/fake-imaging-client";
 import { makeCameraControlsStore } from "../../../tests/imaging-test-utils";
-import { NEW_CAMERA_COMMAND_EVENT } from "../../config.js";
-import { ACTIONS } from "../../lib/imaging-client";
-import { SOCKET_USER_SCENARIOS } from "../../../tests/socket-user-scenarios";
+import { renderWithProviders } from "../../../tests/renderWithProviders";
+import { EXPOSURE_MODES, STATIONS } from "../../lib/imaging-client";
 import SelectIsoMode from "./SelectIsoMode.jsx";
 import { ObservedCameraProvider } from "./ObservedCameraProvider";
-import { renderWithProviders } from "../../../tests/renderWithProviders";
 
 afterEach(() => {
   cleanup();
 });
 
-test.each(SOCKET_USER_SCENARIOS)(
-  "emits ISO change payload on select ($name)",
+test.each(STATION_SCENARIOS)(
+  "invokes setIso on the observed camera when an ISO option is selected ($name)",
   async (scenario) => {
     const user = userEvent.setup();
-    const h = createSocketIoHarness((h, expectEmit) => {
-      h.gotCmd = expectEmit(NEW_CAMERA_COMMAND_EVENT);
-    });
+    const client = createFakeImagingClient();
 
     const store = makeCameraControlsStore({
       ownStationId: scenario.stationId,
+      activeCamera: { camera: "cam-1", cam_name: "Cam 1" } as any,
       currentCamData: { ISO: ["100", "200", "400"] },
-      camHeartbeats: { [scenario.stationId]: { exposure: "MAN", iso: "100" } },
+      camHeartbeats: {
+        [scenario.stationId]: { exposure: EXPOSURE_MODES.MANUAL, iso: "100" },
+      },
       exposureControlsEnabled: true,
     });
 
@@ -34,22 +36,100 @@ test.each(SOCKET_USER_SCENARIOS)(
       <ObservedCameraProvider>
         <SelectIsoMode />
       </ObservedCameraProvider>,
-      {
-      store,
-    });
+      { store, client },
+    );
 
-    await h.connected;
     await user.click(getByRole("combobox"));
-    await user.click(getByText("ISO: 200"));
+    await user.click(getByText("ISO: 400"));
 
-    const { namespace, args } = await h.gotCmd;
-    expect(namespace).toBe(scenario.namespace);
-    expect(args[0]).toEqual({
-      eventId: expect.any(String),
-      timestamp: expect.any(String),
-      camera: null,
-      command: scenario.cameraCommand,
-      action: { name: ACTIONS.iso, value: "200" },
-    });
+    expect(client.commands).toHaveLength(1);
+    expect(client.station(scenario.stationId).commands).toEqual([
+      expect.objectContaining({
+        stationId: scenario.stationId,
+        cameraId: "cam-1",
+        method: "setIso",
+        value: "400",
+      }),
+    ]);
   },
 );
+
+test.each([
+  EXPOSURE_MODES.AUTO,
+  EXPOSURE_MODES.SHUTTER_PRIORITY,
+  EXPOSURE_MODES.IRIS_PRIORITY,
+])("disables the ISO selector in %s exposure mode", (exposure) => {
+  const client = createFakeImagingClient();
+  const store = makeCameraControlsStore({
+    ownStationId: STATIONS.PORT,
+    activeCamera: { camera: "cam-1", cam_name: "Cam 1" } as any,
+    currentCamData: { ISO: ["100", "200", "400"] },
+    camHeartbeats: {
+      [STATIONS.PORT]: { exposure, iso: "100" },
+    },
+    exposureControlsEnabled: true,
+  });
+
+  const { getByRole } = renderWithProviders(
+    <ObservedCameraProvider>
+      <SelectIsoMode />
+    </ObservedCameraProvider>,
+    { store, client },
+  );
+
+  expect(getByRole("combobox").getAttribute("aria-disabled")).toBe("true");
+});
+
+test("disables the ISO selector while exposure controls are locked", () => {
+  const client = createFakeImagingClient();
+  const store = makeCameraControlsStore({
+    ownStationId: STATIONS.PORT,
+    activeCamera: { camera: "cam-1", cam_name: "Cam 1" } as any,
+    currentCamData: { ISO: ["100", "200", "400"] },
+    camHeartbeats: {
+      [STATIONS.PORT]: { exposure: EXPOSURE_MODES.MANUAL, iso: "100" },
+    },
+    exposureControlsEnabled: false,
+  });
+
+  const { getByRole } = renderWithProviders(
+    <ObservedCameraProvider>
+      <SelectIsoMode />
+    </ObservedCameraProvider>,
+    { store, client },
+  );
+
+  expect(getByRole("combobox").getAttribute("aria-disabled")).toBe("true");
+});
+
+test("renders nothing when camera heartbeat or settings data is null", () => {
+  const client = createFakeImagingClient();
+
+  const withoutHeartbeat = makeCameraControlsStore({
+    ownStationId: STATIONS.PORT,
+    currentCamData: { ISO: ["100", "200", "400"] },
+    camHeartbeats: {},
+  });
+  const firstView = renderWithProviders(
+    <ObservedCameraProvider>
+      <SelectIsoMode />
+    </ObservedCameraProvider>,
+    { store: withoutHeartbeat, client },
+  );
+  expect(firstView.container.firstChild).toBe(null);
+
+  const withoutCamData = makeCameraControlsStore({
+    ownStationId: STATIONS.PORT,
+    currentCamData: null,
+    camHeartbeats: {
+      [STATIONS.PORT]: { exposure: EXPOSURE_MODES.MANUAL, iso: "100" },
+    },
+  });
+  const secondView = renderWithProviders(
+    <ObservedCameraProvider>
+      <SelectIsoMode />
+    </ObservedCameraProvider>,
+    { store: withoutCamData, client },
+  );
+  expect(secondView.container.firstChild).toBe(null);
+});

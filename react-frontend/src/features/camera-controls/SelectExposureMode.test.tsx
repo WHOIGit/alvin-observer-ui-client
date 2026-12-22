@@ -2,26 +2,25 @@ import { afterEach, expect, test } from "vitest";
 import React from "react";
 import { cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createSocketIoHarness } from "../../../tests/socket.io-harness";
+import {
+  createFakeImagingClient,
+  STATION_SCENARIOS,
+} from "../../../tests/fake-imaging-client";
 import { makeCameraControlsStore } from "../../../tests/imaging-test-utils";
-import { NEW_CAMERA_COMMAND_EVENT } from "../../config.js";
-import { ACTIONS, EXPOSURE_MODES } from "../../lib/imaging-client";
-import { SOCKET_USER_SCENARIOS } from "../../../tests/socket-user-scenarios";
+import { renderWithProviders } from "../../../tests/renderWithProviders";
+import { EXPOSURE_MODES, STATIONS } from "../../lib/imaging-client";
 import SelectExposureMode from "./SelectExposureMode.jsx";
 import { ObservedCameraProvider } from "./ObservedCameraProvider";
-import { renderWithProviders } from "../../../tests/renderWithProviders";
 
 afterEach(() => {
   cleanup();
 });
 
-test.each(SOCKET_USER_SCENARIOS)(
-  "emits EXP mode change payload ($name)",
+test.each(STATION_SCENARIOS)(
+  "invokes setExposureMode on the observed camera when a mode is selected ($name)",
   async (scenario) => {
     const user = userEvent.setup();
-    const h = createSocketIoHarness((h, expectEmit) => {
-      h.gotCmd = expectEmit(NEW_CAMERA_COMMAND_EVENT);
-    });
+    const client = createFakeImagingClient();
 
     const store = makeCameraControlsStore({
       ownStationId: scenario.stationId,
@@ -30,7 +29,7 @@ test.each(SOCKET_USER_SCENARIOS)(
           exposure: EXPOSURE_MODES.AUTO,
           isControllable: true,
           camera: "cam-1",
-          owner: scenario.namespace.replace(/^\//, ""),
+          owner: scenario.owner,
         },
       },
       allCameras: [{ camera: "cam-1", cam_name: "Cam 1" }],
@@ -41,33 +40,31 @@ test.each(SOCKET_USER_SCENARIOS)(
       <ObservedCameraProvider>
         <SelectExposureMode showLabel="horizontal" />
       </ObservedCameraProvider>,
-      { store },
+      { store, client },
     );
 
-    await h.connected;
     await user.click(getByRole("combobox"));
     await user.click(getByText("Manual"));
 
-    const { namespace, args } = await h.gotCmd;
-    expect(namespace).toBe(scenario.namespace);
-    expect(args[0]).toEqual({
-      eventId: expect.any(String),
-      timestamp: expect.any(String),
-      camera: "cam-1",
-      command: scenario.cameraCommand,
-      action: {
-        name: ACTIONS.exposureMode,
+    expect(client.commands).toHaveLength(1);
+    expect(client.station(scenario.stationId).commands).toEqual([
+      expect.objectContaining({
+        stationId: scenario.stationId,
+        cameraId: "cam-1",
+        method: "setExposureMode",
         value: EXPOSURE_MODES.MANUAL,
-      },
-    });
+      }),
+    ]);
+    expect(store.getState().cameraControls.exposureControlsEnabled).toBe(false);
   },
 );
 
 test("hides the control when the camera reports a driver fault", () => {
+  const client = createFakeImagingClient();
   const store = makeCameraControlsStore({
-    ownStationId: "P",
+    ownStationId: STATIONS.PORT,
     camHeartbeats: {
-      P: {
+      [STATIONS.PORT]: {
         exposure: null,
         isControllable: true,
         camera: "cam-1",
@@ -83,8 +80,56 @@ test("hides the control when the camera reports a driver fault", () => {
     <ObservedCameraProvider>
       <SelectExposureMode showLabel="horizontal" />
     </ObservedCameraProvider>,
-    { store },
+    { store, client },
   );
 
   expect(container.firstChild).toBe(null);
+});
+
+test("hides the control when the station does not own or cannot control the camera", () => {
+  const client = createFakeImagingClient();
+
+  const nonOwnerStore = makeCameraControlsStore({
+    ownStationId: STATIONS.PORT,
+    camHeartbeats: {
+      [STATIONS.PORT]: {
+        exposure: EXPOSURE_MODES.AUTO,
+        isControllable: true,
+        camera: "cam-1",
+        owner: "stbd",
+      },
+    },
+    allCameras: [{ camera: "cam-1", cam_name: "Cam 1" }],
+    activeCamera: { camera: "cam-1", cam_name: "Cam 1" } as any,
+  });
+
+  const nonOwnerView = renderWithProviders(
+    <ObservedCameraProvider>
+      <SelectExposureMode showLabel="horizontal" />
+    </ObservedCameraProvider>,
+    { store: nonOwnerStore, client },
+  );
+  expect(nonOwnerView.container.firstChild).toBe(null);
+
+  const uncontrollableStore = makeCameraControlsStore({
+    ownStationId: STATIONS.PORT,
+    camHeartbeats: {
+      [STATIONS.PORT]: {
+        exposure: EXPOSURE_MODES.AUTO,
+        isControllable: false,
+        camera: "cam-1",
+        owner: "port",
+      },
+    },
+    allCameras: [{ camera: "cam-1", cam_name: "Cam 1" }],
+    activeCamera: { camera: "cam-1", cam_name: "Cam 1" } as any,
+  });
+
+  const uncontrollableView = renderWithProviders(
+    <ObservedCameraProvider>
+      <SelectExposureMode showLabel="horizontal" />
+    </ObservedCameraProvider>,
+    { store: uncontrollableStore, client },
+  );
+  expect(uncontrollableView.container.firstChild).toBe(null);
 });
