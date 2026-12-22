@@ -8,8 +8,6 @@ export const WS_SERVER_NAMESPACE_STARBOARD = "stbd";
 export const WS_SERVER_NAMESPACE_PILOT = "pilot";
 // sealog url for iframe
 export const SEALOG_URL = envSettings.SEALOG_URL;
-// Web socket event names
-export const NEW_CAMERA_COMMAND_EVENT = "newCameraCommand";
 
 export const VIDEO_STREAM_CONFIG = {
   server: envSettings.VIDEO_STREAM_SERVER,
