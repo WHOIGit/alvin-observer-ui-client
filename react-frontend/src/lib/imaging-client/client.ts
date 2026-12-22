@@ -26,7 +26,7 @@ import {
 } from "./protocol";
 import { COMMAND_KINDS, CommandFailedError } from "./commands";
 import type { CommandKind } from "./commands";
-import type { StationId, StationIdInput } from "./protocol";
+import type { StationId } from "./protocol";
 import { FOCUS_CONTROLS, ZOOM_CONTROLS } from "./domain";
 import type { FocusControl, ZoomControl } from "./domain";
 import type {
@@ -271,7 +271,7 @@ export interface ImagingClientOptions {
 }
 
 export interface ImagingClient {
-  station(stationId: StationIdInput): Station;
+  station(stationId: StationId): Station;
 
   // Vehicle-wide channels
   onNavHeartbeat(cb: (msg: NavHeartbeat) => void): Unsubscribe;
@@ -976,7 +976,7 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
 
   const client: ImagingClient = {
     station(stationId) {
-      const id = getStationInfo(stationId).stationId;
+      const { stationId: id } = getStationInfo(stationId);
       let station = stations.get(id);
       if (!station) {
         station = createStation(id);

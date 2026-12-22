@@ -809,10 +809,16 @@ describe("vehicle-wide channels", () => {
 });
 
 describe("station identity", () => {
-  test("station lookups normalize aliases to one instance", () => {
+  test("repeated station lookups return the same instance and reject invalid IDs", () => {
     const client = makeClient();
-    expect(client.station("port")).toBe(client.station("P"));
-    expect(client.station("/stbd")).toBe(client.station("S"));
-    expect(client.station("PL").id).toBe("PL");
+    expect(client.station(STATIONS.PORT)).toBe(client.station(STATIONS.PORT));
+    expect(client.station(STATIONS.STARBOARD)).not.toBe(
+      client.station(STATIONS.PORT),
+    );
+    expect(client.station(STATIONS.PILOT).id).toBe(STATIONS.PILOT);
+
+    expect(() => client.station(null as any)).toThrow();
+    expect(() => client.station(undefined as any)).toThrow();
+    expect(() => client.station("port" as any)).toThrow();
   });
 });

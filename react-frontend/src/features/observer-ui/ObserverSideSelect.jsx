@@ -5,6 +5,7 @@ import RadioGroup from "@mui/material/RadioGroup";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import FormControl from "@mui/material/FormControl";
 import FormLabel from "@mui/material/FormLabel";
+import { STATIONS } from "../../lib/imaging-client";
 import { setOwnStationId } from "../camera-controls/cameraControlsSlice";
 
 export default function ObserverSideSelect() {
@@ -25,8 +26,8 @@ export default function ObserverSideSelect() {
         value={value}
         onChange={handleChange}
       >
-        <FormControlLabel value="P" control={<Radio />} label="Port" />
-        <FormControlLabel value="S" control={<Radio />} label="Starboard" />
+        <FormControlLabel value={STATIONS.PORT} control={<Radio />} label="Port" />
+        <FormControlLabel value={STATIONS.STARBOARD} control={<Radio />} label="Starboard" />
       </RadioGroup>
     </FormControl>
   );
