@@ -40,21 +40,20 @@ export type {
   ZoomControl,
 } from "./domain";
 
-export {
-  ACTIONS,
-  STATIONS,
-  WHITE_BALANCE_ONE_PUSH_TRIGGER,
-  getStationInfo,
-  normalizeStationId,
-} from "./protocol";
-export type { StationId, StationIdInput, StationInfo } from "./protocol";
+export { STATIONS } from "./protocol";
+export type { StationId } from "./protocol";
 
 export type {
   CamHeartbeat,
+  CameraListEntry,
   CameraSettings,
+  NavHeartbeat,
   RecorderHeartbeat,
   RecorderHeartbeatObserver,
   RecorderHeartbeatPilot,
+  RouterPortEntry,
+  SensorHeartbeat,
+  SystemMessage,
 } from "./telemetry";
 
 export type {

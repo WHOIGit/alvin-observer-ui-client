@@ -25,7 +25,7 @@ Consuming telemetry:
 ```jsx
 import { useCamHeartbeat } from "../../hooks/useImagingClient";
 
-useCamHeartbeat(observerSide, (heartbeat) => {
+useCamHeartbeat(stationId, (heartbeat) => {
   // heartbeat.isControllable, heartbeat.iso, heartbeat.hasFault, ...
 });
 ```
@@ -70,7 +70,7 @@ type WsEndpoint = { server: string; path: string };
 
 ```ts
 interface ImagingClient {
-  station(stationId: StationIdInput): Station;
+  station(stationId: StationId): Station;
 
   // Vehicle-wide channels (v1 root namespace; system messages on v1.5 /system)
   onNavHeartbeat(cb: (msg: NavHeartbeat) => void): Unsubscribe;
@@ -86,7 +86,7 @@ interface ImagingClient {
 }
 ```
 
-- `station(stationId)` accepts any [station identifier](#station-identifiers) and returns the (cached) station for it; the same station always yields the same object.
+- `station(stationId)` requires a [`StationId`](#station-identifiers) (`STATIONS.PORT`, `STATIONS.STARBOARD`, or `STATIONS.PILOT`), throws on `null` or unrecognized values, and returns the cached `Station` instance for it.
 - `onSystemMessage` connects to the v1.5 `/system` namespace; the server replays buffered alerts on connect, so late subscribers still see active alerts.
 - `restartEncoder` / `rebootEncoder` POST to the v1.5 REST API and reject if no `"1.5"` endpoint is configured.
 - `restartServer` is a fire-and-forget restart of the imaging server host (the page's own host). The request is opaque (`no-cors`); it resolves without a readable response.
@@ -117,10 +117,11 @@ interface Station {
   camera(id: string | null): CameraHandle;
 
   // Commands
-  selectCamera(cameraId: string, context?: CommandContext): SentCommand;
+  selectCamera(cameraId: string): SentCommand;
+  requestCameraSettings(cameraId: string): SentCommand;
   record(cameraId: string, options?: RecordOptions): SentCommand;
-  stopRecording(options?: Omit<RecordOptions, "previousCamera">): SentCommand;
-  takeRoute(input: string, output: string, context?: CommandContext): SentCommand;
+  stopRecording(options?: { as?: StationId }): SentCommand;
+  takeRoute(input: string, output: string): SentCommand;
   send(body: CameraCommandBody, context?: CommandContext): SentCommand; // escape hatch
 
   // Channels; each returns an unsubscribe function
@@ -132,11 +133,14 @@ interface Station {
   // unless record() was issued since subscribing.
   onRecordingStarted(cb: (camera: string) => void): Unsubscribe;
   onConnectionStatus(cb: (event: ConnectionStatusEvent) => void): Unsubscribe;
-  onCameraList(cb: (cameras: CameraArrayEntry[]) => void): Unsubscribe;
+  onCameraList(cb: (cameras: CameraListEntry[]) => void): Unsubscribe;
   onRouterInputs(cb: (inputs: RouterPortEntry[]) => void): Unsubscribe;
   onRouterOutputs(cb: (outputs: RouterPortEntry[]) => void): Unsubscribe;
   onCameraSettings(cb: (msg: CameraSettings) => void): Unsubscribe;
-  onCommandResult(cb: (result: CommandResult) => void): Unsubscribe;
+  onCommandResult(
+    cb: (result: CommandResult) => void,
+    shouldDeliver?: (result: CommandResult) => boolean
+  ): Unsubscribe;
 }
 ```
 
@@ -153,11 +157,11 @@ A station's connection is reference-counted. `acquire()` pins it open and return
 - `selectCamera(cameraId)` — switch the station's video source.
 - `requestCameraSettings(cameraId)` — make the server broadcast the camera's settings options; the legacy protocol has no dedicated request, so this re-selects the camera under the hood.
 - `record(cameraId, options)` — route the recorder to a camera and start recording. The legacy protocol requires the previously recording camera's ID on non-delegated record commands; the library resolves it from the recorder's own telemetry (`options.previousCamera` overrides). `options.as` (a `StationId`, e.g. `STATIONS.PORT`) is pilot-only delegation: the command is issued against the observer station's resources while still traveling over the pilot's connection.
-- `stopRecording(options)` — stop the recorder; accepts `as` but not `previousCamera`.
+- `stopRecording(options)` — stop the recorder (`options?: { as?: StationId }`).
 - `takeRoute(input, output)` — connect a router input to an output (`RouterPortEntry.value` strings, e.g. `"input3"`, `"output1"`).
 - `send(body, context)` — escape hatch for actions without a dedicated method. Results for these carry `kind: null`.
 
-`CommandContext.activeCamera` identifies the station's currently selected camera and travels in the payload's `camera` field; pass it wherever current state knows it (a `CameraHandle` fills it in automatically).
+Each `Station` tracks its own active camera from incoming `CamHeartbeat` telemetry, settled `selectCamera` receipts, and `requestCameraSettings` calls, populating the v1 envelope's `camera` field automatically on `selectCamera`, `stopRecording`, `takeRoute`, and `send` (`CommandContext.activeCamera` may override it on `send`).
 
 ### CameraHandle
 
@@ -175,14 +179,17 @@ interface CameraHandle {
   triggerOnePushWhiteBalance(): SentCommand;      // fires an armed ONE_PUSH
   focus(control: FocusControl | string): SentCommand;
   zoom(control: ZoomControl | string, speed?: number): SentCommand;
+  drive(kind: DriveKind): CameraDrive;
   panTilt(value: unknown): SentCommand;           // nipplejs-shaped move descriptor
+  startPanTilt(move: PanTiltMove): PanTiltDrive;  // 10 Hz keepalive until end()/cancel()
   captureStill(options?: { transferImage?: boolean }): SentCommand;
   setCaptureInterval(seconds: string): SentCommand; // "0" stops
 }
 ```
 
 - ISO / shutter / iris values are the option strings the camera reports via `onCameraSettings` (e.g. `"400"`, `"1/60"`).
-- `focus` / `zoom` take a `FOCUS_CONTROLS` / `ZOOM_CONTROLS` value; the `*_CONTINUOUS` controls start a move that runs until `STOP`. `zoom`'s optional `speed` applies only to continuous controls.
+- `focus` / `zoom` take a `FOCUS_CONTROLS` / `ZOOM_CONTROLS` value; the `*_CONTINUOUS` controls start a move that runs until `STOP`. `zoom`'s optional `speed` applies only to continuous controls. `drive("focus" | "zoom")` pairs `move(control, speed?)` with a delayed `stop()` for that drive so focus and zoom stops can never be mispaired.
+- `startPanTilt(move)` pins the station connection and re-sends the latest move every 100 ms until `drive.end(finalMove?)` (which transmits the final `"end"` move) or `drive.cancel()`.
 - One-push white balance is a two-step gesture: arm it with `setWhiteBalance(WHITE_BALANCE_MODES.ONE_PUSH)`, fire it with `triggerOnePushWhiteBalance()`.
 - `captureStill()` triggers a single capture now; `setCaptureInterval(seconds)` sets the recurring interval (`"0"` stops it). Both ride the same `SIC` wire action, differing only in the value shape the library builds.
 
@@ -231,7 +238,8 @@ Channel payloads are **normalized** at the library boundary; the raw wire encodi
 |---|---|
 | `"y"` / `"n"` flags | booleans under predicate names (`hasPanTilt`, `isControllable`) |
 | `"true"` / `"false"` strings | booleans (`isRecording`, `isPortRecording`, `isStbdRecording`, `isProcessingComplete`) |
-| Null sentinels (`'NULL_PORT_ISO'`, `'null'`, ...) | `null` |
+| Station owners (`"pilot"` / `"port"` / `"stbd"` / `"none"`) | `StationId \| null` (`"PL"` / `"P"` / `"S"` / `null`) |
+| Null sentinels (`'NULL_PORT_ISO'`, `'null'`, `'none'`, ...) | `null` |
 | Driver-fault strings | `null`, with the fault reported via `faults` / `hasFault` |
 
 `faults` reports which settings fields carried a driver-fault value (e.g. a driver socket timeout) — as opposed to a merely absent setting, which is just `null` with `faults.<field>: false`. `hasFault` is their aggregate: true when any field faulted. Consumers should gate each control on its own field's fault, not the aggregate.
@@ -261,7 +269,7 @@ interface CamHeartbeat {
     capture_interval?: boolean; // pilot heartbeat only
   };
   hasFault: boolean;            // true when any field faulted
-  owner: "pilot" | "port" | "stbd" | "none";
+  owner: StationId | null;
   dive: string;
   cruise: string;
   version: string;
@@ -277,7 +285,7 @@ interface RecorderHeartbeatObserver {
   command: "SRVP" | "SRVS";
   camera: string;               // recorder source, by camera display name
   isRecording: boolean;
-  filename: string | "none";
+  filename: string | null;
 }
 
 interface RecorderHeartbeatPilot {
@@ -289,7 +297,7 @@ interface RecorderHeartbeatPilot {
   isPortRecording: boolean;
   isStbdRecording: boolean;
   isProcessingComplete: boolean;
-  filename: "none";
+  filename: null;
 }
 ```
 
@@ -315,8 +323,8 @@ interface CameraSettings {
 `onCameraList` and `onRouterInputs` / `onRouterOutputs` deliver configuration arrays:
 
 ```ts
-interface CameraArrayEntry { camera: string; cam_name: string; owner: "pilot" | "port" | "stbd" | "none" }
-interface RouterPortEntry  { label: string; value: string } // "input1".."input16" / "output1".."output16"
+interface CameraListEntry { camera: string; cam_name: string; owner: StationId | null }
+interface RouterPortEntry { label: string; value: string } // "input1".."input16" / "output1".."output16"
 ```
 
 ## Domain vocabulary
@@ -338,25 +346,16 @@ Each constant has a matching union type (`ExposureMode`, `FocusMode`, `FocusCont
 ```ts
 const STATIONS = { PORT: "P", STARBOARD: "S", PILOT: "PL" } as const;
 type StationId = (typeof STATIONS)[keyof typeof STATIONS]; // "P" | "S" | "PL"
-type StationIdInput = StationId | string | null | undefined;
-
-getStationInfo(station: StationIdInput): StationInfo
-interface StationInfo {
-  stationId: StationId;
-  namespace: string;      // "port" | "stbd" | "pilot"
-  namespacePath: string;  // "/port" | "/stbd" | "/pilot"
-  command: string;        // COVP | COVS | COPL
-}
 ```
 
-Name stations with `STATIONS.PORT` / `STATIONS.STARBOARD` / `STATIONS.PILOT` rather than writing the identifier strings. Everywhere a station is expected (`client.station(...)`, the hooks), flexible input is also accepted: `"P"`, `"port"`, `"/stbd"`, etc. Unrecognized input coerces to the pilot, matching historical behavior.
+Name stations with `STATIONS.PORT` / `STATIONS.STARBOARD` / `STATIONS.PILOT` rather than writing the identifier strings. `client.station(stationId)` requires a valid `StationId` (`null` is rejected); the React channel hooks accept `StationId | null | undefined` and skip subscribing until a station is chosen. Wire-level station mappings, namespace names, action codes, and trigger sentinels stay internal to `protocol.ts`.
 
 ## React hooks
 
 The hooks live in `src/hooks/useImagingClient.js` (outside the library, which is React-free) and are the way components should consume this API.
 
 ```js
-useImagingClient() // the shared ImagingClient
+useImagingClient() // the shared ImagingClient (or injected via <ImagingClientProvider client={...}>)
 ```
 
 Components that drive the observed camera don't derive their target themselves. `ObservedCameraProvider` (`src/features/camera-controls/ObservedCameraProvider.jsx`) scopes a subtree to one station: with no props it observes the console's own station (from Redux, currying the interactive camera selection); with `station={STATIONS.PORT}` it observes a mirrored station, currying that station's heartbeat-reported camera. It pins the station's connection and provides a memoized identity that changes only when the station or camera selection changes — never at telemetry frequency:
@@ -384,7 +383,10 @@ Channel hooks subscribe on mount and unsubscribe on unmount. The latest callback
 
 ## Testing
 
-Library behavior is tested in isolation (no React/Redux) in `client.test.ts`, against a mock Socket.IO server at the WebSocket layer. Component tests use the same harness via the helpers in `tests/imaging-test-utils.ts` (`emitTo`, `stationConnected`, `makeCameraControlsStore`). For deterministic payloads, inject `uuid` and `now` through `createImagingClient`'s options — the eventId and timestamp of every outgoing command come from them.
+Tests split cleanly across two layers:
+
+1. **Protocol/library layer (`client.test.ts`)** — tests `ImagingClient` in isolation (no React/Redux) against a mock Socket.IO server at the WebSocket layer (`tests/socket.io-harness.ts`), verifying v1 wire payloads, normalization, receipt correlation, and connection pooling. For deterministic payloads, inject `uuid` and `now` via `createImagingClient`.
+2. **Component layer (`src/features/**/*.test.tsx`)** — tests UI behavior through the public `imaging-client` API and normalized Redux/telemetry shapes by injecting `createMockImagingClient()` (`tests/mock-imaging-client.ts`) via `renderWithProviders`, without touching the Socket.IO wire harness or internal v1 wire constants.
 
 ## Internals
 

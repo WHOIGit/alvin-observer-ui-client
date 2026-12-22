@@ -5,7 +5,6 @@ import { green, red } from "@mui/material/colors";
 // local
 import {
   ObservedCameraProvider,
-  useObservedCamera,
   useObservedStation,
 } from "../camera-controls/ObservedCameraProvider";
 import { STATIONS } from "../../lib/imaging-client";
@@ -13,13 +12,7 @@ import RouterControls from "./RouterControls";
 import MiniVideo from "../camera-controls/MiniVideo";
 import MiniVideoHeader from "./MiniVideoHeader";
 import EncoderActions from "./EncoderActions";
-import {
-  VIDEO_STREAM_CONFIG,
-  ENCODER_KEYS,
-  WS_SERVER_NAMESPACE_PORT,
-  WS_SERVER_NAMESPACE_STARBOARD,
-  WS_SERVER_NAMESPACE_PILOT,
-} from "../../config.js";
+import { VIDEO_STREAM_CONFIG, ENCODER_KEYS } from "../../config.js";
 import PilotRecordButton from "../camera-controls/PilotRecordButton";
 
 const useStyles = makeStyles((theme) => ({
@@ -52,11 +45,10 @@ export default function RouterControlContainer() {
   const [loading, setLoading] = useState(false);
 
   const station = useObservedStation();
-  const camera = useObservedCamera();
 
   const handleStopRecord = () => {
     setLoading(true);
-    station.stopRecording({ activeCamera: camera.id });
+    station.stopRecording();
 
     // add a "fake" delay to UI to show users that image capture is processing
     setTimeout(() => {
@@ -72,7 +64,7 @@ export default function RouterControlContainer() {
             <MiniVideo
               videoSrc={VIDEO_STREAM_CONFIG.portRecordVideo}
               videoType="REC"
-              id={`REC-${WS_SERVER_NAMESPACE_PORT}-minivideo`}
+              id="REC-port-minivideo"
               header={<MiniVideoHeader videoType="REC" />}
               key="video1"
             />
@@ -82,7 +74,7 @@ export default function RouterControlContainer() {
             <MiniVideo
               videoSrc={VIDEO_STREAM_CONFIG.portObserverVideo}
               videoType="OBS"
-              id={`OBS-${WS_SERVER_NAMESPACE_PORT}-minivideo`}
+              id="OBS-port-minivideo"
               header={<MiniVideoHeader videoType="OBS" />}
               key="video0"
             />
@@ -94,7 +86,7 @@ export default function RouterControlContainer() {
           <MiniVideo
             videoSrc={VIDEO_STREAM_CONFIG.pilotVideo}
             videoType="PILOT"
-            id={`PILOT-${WS_SERVER_NAMESPACE_PILOT}-minivideo`}
+            id="PILOT-pilot-minivideo"
             header={<MiniVideoHeader videoType="PILOT" />}
             key="video2"
           />
@@ -106,7 +98,7 @@ export default function RouterControlContainer() {
             <MiniVideo
               videoSrc={VIDEO_STREAM_CONFIG.stbdObserverVideo}
               videoType="OBS"
-              id={`OBS-${WS_SERVER_NAMESPACE_STARBOARD}-minivideo`}
+              id="OBS-stbd-minivideo"
               header={<MiniVideoHeader videoType="OBS" />}
               key="video3"
             />
@@ -116,7 +108,7 @@ export default function RouterControlContainer() {
             <MiniVideo
               videoSrc={VIDEO_STREAM_CONFIG.stbdRecordVideo}
               videoType="REC"
-              id={`REC-${WS_SERVER_NAMESPACE_STARBOARD}-minivideo`}
+              id="REC-stbd-minivideo"
               header={<MiniVideoHeader videoType="REC" />}
               key="video4"
             />

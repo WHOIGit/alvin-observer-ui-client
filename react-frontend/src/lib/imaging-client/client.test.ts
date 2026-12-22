@@ -5,24 +5,117 @@
 
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createSocketIoHarness } from "../../../tests/socket.io-harness";
-import { SOCKET_USER_SCENARIOS } from "../../../tests/socket-user-scenarios";
-import { emitTo, stationConnected } from "../../../tests/imaging-test-utils";
-import { CommandFailedError, createImagingClient } from "./index";
-import type { ImagingClient, Station } from "./index";
-import { buildCameraCommand, normalizeStationId } from "./protocol";
+import type { SocketIoHarness } from "../../../tests/socket.io-harness";
+import { getInterceptor } from "../../../tests/ws-interceptor";
+import {
+  COMMAND_KINDS,
+  CommandFailedError,
+  EXPOSURE_MODES,
+  FOCUS_CONTROLS,
+  FOCUS_MODES,
+  STATIONS,
+  WHITE_BALANCE_MODES,
+  ZOOM_CONTROLS,
+  createImagingClient,
+} from "./index";
+import type {
+  ImagingClient,
+  SentCommand,
+  Station,
+  StationId,
+} from "./index";
+import {
+  ACTIONS,
+  EVENTS,
+  NAMESPACE_PILOT,
+  NAMESPACE_PORT,
+  NAMESPACE_ROOT,
+  NAMESPACE_STARBOARD,
+  NAMESPACE_SYSTEM,
+  WHITE_BALANCE_ONE_PUSH_TRIGGER,
+  WS_SERVER_NAMESPACE_PORT,
+  WS_SERVER_NAMESPACE_STARBOARD,
+  buildCameraCommand,
+  normalizeStationId,
+} from "./protocol";
+
+const SOCKET_USER_SCENARIOS: Array<{
+  name: string;
+  stationId: StationId;
+  namespace: string;
+  cameraCommand: string;
+}> = [
+  {
+    name: "port observer",
+    stationId: STATIONS.PORT,
+    namespace: NAMESPACE_PORT,
+    cameraCommand: "COVP",
+  },
+  {
+    name: "starboard observer",
+    stationId: STATIONS.STARBOARD,
+    namespace: NAMESPACE_STARBOARD,
+    cameraCommand: "COVS",
+  },
+  {
+    name: "pilot",
+    stationId: STATIONS.PILOT,
+    namespace: NAMESPACE_PILOT,
+    cameraCommand: "COPL",
+  },
+];
+
+function emitTo(
+  h: SocketIoHarness,
+  namespace: string,
+  event: string,
+  ...args: any[]
+) {
+  h.emit({ event, namespace } as any, ...args);
+}
+
+function stationConnected(station: Station): Promise<void> {
+  return new Promise((resolve) => {
+    const unsubscribe = station.onConnectionStatus(({ status }) => {
+      if (status === "connected") {
+        queueMicrotask(() => {
+          unsubscribe();
+          resolve();
+        });
+      }
+    });
+  });
+}
 
 // Sockets that outlive their test keep the shared Engine.IO transport open,
 // so the next test's harness would never observe a fresh connection. Tear
 // every client down after each test.
 const liveClients: ImagingClient[] = [];
 
-function makeClient(): ImagingClient {
-  const client = createImagingClient();
+function makeClient(opts?: Parameters<typeof createImagingClient>[0]): ImagingClient {
+  const client = createImagingClient(opts);
   liveClients.push(client);
   return client;
 }
 
+function captureCommands() {
+  const sent: any[] = [];
+  const h = createSocketIoHarness((_h, expectEmit) => {
+    const arm = () => {
+      expectEmit(EVENTS.newCameraCommand).then(({ args }) => {
+        sent.push(args[0]);
+        arm();
+      });
+    };
+    for (let i = 0; i < 8; i++) {
+      arm();
+    }
+  });
+  return { h, sent };
+}
+
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const client of liveClients.splice(0)) {
     client.close();
   }
@@ -86,7 +179,7 @@ describe("station commands", () => {
 
     await h.connected;
     const { namespace, args } = await h.gotCmd;
-    expect(namespace).toBe("/pilot");
+    expect(namespace).toBe(NAMESPACE_PILOT);
     expect(args[0]).toEqual({
       eventId: expect.any(String),
       timestamp: expect.any(String),
@@ -96,8 +189,48 @@ describe("station commands", () => {
       command: "COVS",
       action: { name: "REC", value: "stbd_sci_4k" },
       oldCamera: "stbd_brow_4k",
-      observerSideOverride: "stbd",
+      observerSideOverride: WS_SERVER_NAMESPACE_STARBOARD,
     });
+  });
+
+  test("delegated record omits oldCamera and clears camera even when pilot has an active camera", async () => {
+    const { h, sent } = captureCommands();
+    const client = makeClient();
+    const pilot = client.station(STATIONS.PILOT);
+    const port = client.station(STATIONS.PORT);
+
+    const pilotBeats: any[] = [];
+    pilot.onCamHeartbeat((msg) => pilotBeats.push(msg));
+    await stationConnected(pilot);
+
+    emitTo(h, NAMESPACE_PILOT, EVENTS.camHeartbeat, { camera: "pilot_cam" });
+    await vi.waitFor(() => expect(pilotBeats).toHaveLength(1));
+
+    const portClips: string[] = [];
+    port.onRecordingStarted((cam) => portClips.push(cam));
+    await stationConnected(port);
+
+    pilot.record("port_sci_4k", { as: STATIONS.PORT });
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      eventId: expect.any(String),
+      timestamp: expect.any(String),
+      camera: null,
+      command: "COVP",
+      action: { name: ACTIONS.recordSource, value: "port_sci_4k" },
+      observerSideOverride: WS_SERVER_NAMESPACE_PORT,
+    });
+    expect("oldCamera" in sent[0]).toBe(false);
+
+    // Delegated record also bumps the target observer station's record
+    // generation so its first RecorderHeartbeat fires onRecordingStarted.
+    emitTo(h, NAMESPACE_PORT, EVENTS.recorderHeartbeat, {
+      command: "SRVP",
+      camera: "port_sci_4k",
+      recording: "true",
+      filename: "clip_0200.mov",
+    });
+    await vi.waitFor(() => expect(portClips).toEqual(["port_sci_4k"]));
   });
 
   test("record resolves the previous camera from recorder telemetry", async () => {
@@ -116,13 +249,13 @@ describe("station commands", () => {
 
     await stationConnected(station);
 
-    emitTo(h, "/port", "RecorderHeartbeat", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.recorderHeartbeat, {
       command: "SRVP",
       camera: "Port Brow",
       recording: "true",
       filename: "clip_0001.mov",
     });
-    emitTo(h, "/port", "newCameraCommand", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, {
       camera_array: [
         { camera: "port_brow_4k", cam_name: "Port Brow", owner: "none" },
         { camera: "sci_cam", cam_name: "Sci Cam", owner: "none" },
@@ -250,15 +383,214 @@ describe("station commands", () => {
     });
 
     const client = makeClient();
-    client.station("PL").takeRoute("input3", "output7", { activeCamera: "pilot_cam" });
+    client.station(STATIONS.PILOT).takeRoute("input3", "output7");
 
     await h.connected;
     const { args } = await h.gotCmd;
-    expect(args[0].camera).toBe("pilot_cam");
+    expect(args[0].camera).toBe(null);
     expect(args[0].action).toEqual({
-      name: "RTR",
+      name: ACTIONS.router,
       value: { input: "input3", output: "output7" },
     });
+  });
+
+  test.each<
+    [string, (s: Station) => SentCommand, { name: string; value: unknown }]
+  >([
+    [
+      "setIso",
+      (s) => s.camera("cam-1").setIso("400"),
+      { name: ACTIONS.iso, value: "400" },
+    ],
+    [
+      "setShutter",
+      (s) => s.camera("cam-1").setShutter("1/120"),
+      { name: ACTIONS.shutter, value: "1/120" },
+    ],
+    [
+      "setIris",
+      (s) => s.camera("cam-1").setIris("F2.8"),
+      { name: ACTIONS.iris, value: "F2.8" },
+    ],
+    [
+      "setExposureMode",
+      (s) => s.camera("cam-1").setExposureMode(EXPOSURE_MODES.MANUAL),
+      { name: ACTIONS.exposureMode, value: EXPOSURE_MODES.MANUAL },
+    ],
+    [
+      "setFocusMode",
+      (s) => s.camera("cam-1").setFocusMode(FOCUS_MODES.MANUAL),
+      { name: ACTIONS.focusMode, value: FOCUS_MODES.MANUAL },
+    ],
+    [
+      "setWhiteBalance",
+      (s) => s.camera("cam-1").setWhiteBalance(WHITE_BALANCE_MODES.AUTO),
+      { name: ACTIONS.whiteBalance, value: WHITE_BALANCE_MODES.AUTO },
+    ],
+    [
+      "triggerOnePushWhiteBalance",
+      (s) => s.camera("cam-1").triggerOnePushWhiteBalance(),
+      { name: ACTIONS.whiteBalance, value: WHITE_BALANCE_ONE_PUSH_TRIGGER },
+    ],
+    [
+      "focus",
+      (s) => s.camera("cam-1").focus(FOCUS_CONTROLS.NEAR_ONE_STOP),
+      { name: ACTIONS.focusControl, value: FOCUS_CONTROLS.NEAR_ONE_STOP },
+    ],
+    [
+      "zoom one-stop ignores speed",
+      (s) => s.camera("cam-1").zoom(ZOOM_CONTROLS.TELEPHOTO_ONE_STOP, 3),
+      { name: ACTIONS.zoomControl, value: ZOOM_CONTROLS.TELEPHOTO_ONE_STOP },
+    ],
+    [
+      "zoom continuous with speed",
+      (s) => s.camera("cam-1").zoom(ZOOM_CONTROLS.TELEPHOTO_CONTINUOUS, 3),
+      { name: ACTIONS.zoomControl, value: "TC:3" },
+    ],
+    [
+      "zoom continuous without speed",
+      (s) => s.camera("cam-1").zoom(ZOOM_CONTROLS.WIDE_CONTINUOUS),
+      { name: ACTIONS.zoomControl, value: "WC" },
+    ],
+    [
+      "captureStill default",
+      (s) => s.camera("cam-1").captureStill(),
+      {
+        name: ACTIONS.stillImageCapture,
+        value: { interval: 0, imgTransferChecked: false },
+      },
+    ],
+    [
+      "captureStill transferImage",
+      (s) => s.camera("cam-1").captureStill({ transferImage: true }),
+      {
+        name: ACTIONS.stillImageCapture,
+        value: { interval: 0, imgTransferChecked: true },
+      },
+    ],
+    [
+      "setCaptureInterval 20",
+      (s) => s.camera("cam-1").setCaptureInterval("20"),
+      { name: ACTIONS.stillImageCapture, value: "20" },
+    ],
+    [
+      "setCaptureInterval 0",
+      (s) => s.camera("cam-1").setCaptureInterval("0"),
+      { name: ACTIONS.stillImageCapture, value: "0" },
+    ],
+    [
+      "requestCameraSettings",
+      (s) => s.requestCameraSettings("cam-1"),
+      { name: ACTIONS.videoSource, value: "cam-1" },
+    ],
+  ])("encodes wire payload for %s", async (_label, invoke, expectedAction) => {
+    const h = createSocketIoHarness((h, expectEmit) => {
+      h.gotCmd = expectEmit("newCameraCommand");
+    });
+    const cmd = invoke(makeClient().station(STATIONS.PORT));
+    await h.connected;
+    const { namespace, args } = await h.gotCmd;
+    expect(namespace).toBe(NAMESPACE_PORT);
+    expect(cmd.payload).toEqual(args[0]);
+    expect(args[0]).toMatchObject({
+      camera: "cam-1",
+      command: "COVP",
+      action: expectedAction,
+    });
+  });
+
+  test("tracks latestActiveCamera across CamHeartbeat, selectCamera OK, takeRoute, and stopRecording", async () => {
+    const { h, sent } = captureCommands();
+    const client = makeClient();
+    const pilot = client.station(STATIONS.PILOT);
+    const beats: any[] = [];
+    pilot.onCamHeartbeat((msg) => beats.push(msg));
+    await stationConnected(pilot);
+
+    emitTo(h, NAMESPACE_PILOT, EVENTS.camHeartbeat, { camera: "cam-1" });
+    await vi.waitFor(() => expect(beats).toHaveLength(1));
+
+    const select = pilot.selectCamera("cam-2");
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      camera: "cam-1",
+      command: "COPL",
+      action: { name: ACTIONS.videoSource, value: "cam-2" },
+    });
+
+    emitTo(h, NAMESPACE_PILOT, EVENTS.newCameraCommand, {
+      eventId: select.eventId,
+      receipt: { command: "COPL", status: "OK" },
+    });
+    await select;
+
+    pilot.takeRoute("in1", "out1");
+    pilot.stopRecording();
+    pilot.stopRecording({ as: STATIONS.PORT });
+    await vi.waitFor(() => expect(sent).toHaveLength(4));
+    expect(sent[1]).toMatchObject({
+      camera: "cam-2",
+      command: "COPL",
+      action: { name: ACTIONS.router, value: { input: "in1", output: "out1" } },
+    });
+    expect(sent[2]).toMatchObject({
+      camera: "cam-2",
+      command: "COPL",
+      action: { name: ACTIONS.recordSource, value: "ST" },
+    });
+    expect(sent[3]).toMatchObject({
+      camera: null,
+      command: "COVP",
+      observerSideOverride: WS_SERVER_NAMESPACE_PORT,
+      action: { name: ACTIONS.recordSource, value: "ST" },
+    });
+
+    const port = client.station(STATIONS.PORT);
+    port.requestCameraSettings("cam-seed");
+    expect(port.stopRecording().payload.camera).toBe("cam-seed");
+  });
+
+  test("drive delays focus/zoom STOP and startPanTilt repeats moves until cancel()", async () => {
+    const { sent } = captureCommands();
+    const station = makeClient().station(STATIONS.PORT);
+    station.acquire();
+    await stationConnected(station);
+
+    vi.useFakeTimers();
+    try {
+      const cam = station.camera("cam-1");
+      const [focusDrive, zoomDrive] = [cam.drive("focus"), cam.drive("zoom")];
+      focusDrive.move(FOCUS_CONTROLS.FAR_CONTINUOUS);
+      focusDrive.stop();
+      zoomDrive.move(ZOOM_CONTROLS.TELEPHOTO_CONTINUOUS, 4);
+      zoomDrive.stop();
+
+      await vi.advanceTimersByTimeAsync(9);
+      expect(sent.map((p) => p.action)).toEqual([
+        { name: ACTIONS.focusControl, value: FOCUS_CONTROLS.FAR_CONTINUOUS },
+        { name: ACTIONS.zoomControl, value: "TC:4" },
+      ]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sent.slice(2).map((p) => p.action)).toEqual([
+        { name: ACTIONS.focusControl, value: FOCUS_CONTROLS.STOP },
+        { name: ACTIONS.zoomControl, value: ZOOM_CONTROLS.STOP },
+      ]);
+
+      sent.length = 0;
+      const start = { actionType: "start", position: { x: 10, y: 20 }, distance: 15 };
+      const moved = { actionType: "move", position: { x: 30, y: 40 }, distance: 42 };
+      const hold = { ...start, distance: 0, actionType: "move" };
+      const pt = cam.startPanTilt(start);
+      await vi.advanceTimersByTimeAsync(200);
+      pt.update(moved);
+      await vi.advanceTimersByTimeAsync(100);
+      pt.cancel();
+      pt.cancel();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(sent.map((p) => p.action.value)).toEqual([start, hold, hold, moved]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("commands settle with the receipt matching their eventId", async () => {
@@ -283,11 +615,11 @@ describe("station commands", () => {
     await h.gotCmd2;
 
     // Acknowledge in reverse order to prove correlation is by eventId.
-    emitTo(h, "/port", "newCameraCommand", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, {
       eventId: second.eventId,
       receipt: { command: "COVP", status: "OK" },
     });
-    emitTo(h, "/port", "newCameraCommand", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, {
       eventId: first.eventId,
       receipt: { command: "COVP", status: "ERR" },
     });
@@ -319,7 +651,7 @@ describe("station commands", () => {
     const cmd = station.camera("port_brow_4k").setIso("400");
     await h.gotCmd;
 
-    emitTo(h, "/port", "newCameraCommand", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, {
       eventId: cmd.eventId,
       receipt: { command: "COVP", status: "OK" },
     });
@@ -332,7 +664,7 @@ describe("station commands", () => {
     });
 
     // A duplicate (now unmatched) receipt produces nothing further.
-    emitTo(h, "/port", "newCameraCommand", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, {
       eventId: cmd.eventId,
       receipt: { command: "COVP", status: "OK" },
     });
@@ -359,7 +691,7 @@ describe("station commands", () => {
     const cmd = station.camera(null).setShutter("1/60");
     await h.gotCmd;
 
-    emitTo(h, "/port", "newCameraCommand", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, {
       eventId: cmd.eventId,
       receipt: { command: "COVP", status: "BUSY" },
     });
@@ -389,11 +721,11 @@ describe("station commands", () => {
     await h.gotCmd1;
     await h.gotCmd2;
 
-    emitTo(h, "/port", "newCameraCommand", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, {
       eventId: select.eventId,
       receipt: { command: "COVP", status: "OK" },
     });
-    emitTo(h, "/port", "newCameraCommand", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, {
       eventId: generic.eventId,
       receipt: { command: "COVP", status: "OK" },
     });
@@ -405,6 +737,68 @@ describe("station commands", () => {
     ]);
     // The callback that unsubscribed before the sends received nothing.
     expect(unsubscribed).toHaveLength(0);
+  });
+
+  test("onCommandResult filters via shouldDeliver and isolates throwing subscribers", async () => {
+    const h = createSocketIoHarness();
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const station = makeClient().station(STATIONS.PORT);
+    station.acquire();
+    await stationConnected(station);
+
+    const filtered: string[] = [];
+    station.onCommandResult(() => {
+      throw new Error("boom");
+    });
+    station.onCommandResult(
+      (r) => filtered.push(`${r.kind}:${r.value}`),
+      (r) => r.kind === COMMAND_KINDS.SET_ISO,
+    );
+
+    const shu = station.camera("cam-1").setShutter("1/60");
+    const iso = station.camera("cam-1").setIso("800");
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, {
+      eventId: shu.eventId,
+      receipt: { command: "COVP", status: "OK" },
+    });
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, {
+      eventId: iso.eventId,
+      receipt: { command: "COVP", status: "OK" },
+    });
+
+    await Promise.all([shu, iso]);
+    expect(filtered).toEqual(["setIso:800"]);
+    expect(errSpy).toHaveBeenCalledTimes(2);
+  });
+
+  test("evicts high-rate panTilt moves before selectCamera when pending acks overflow", async () => {
+    const h = createSocketIoHarness();
+    const station = makeClient().station(STATIONS.PORT);
+    station.acquire();
+    await stationConnected(station);
+
+    const settledIds: string[] = [];
+    station.onCommandResult((r) => settledIds.push(r.eventId));
+    const select = station.selectCamera("cam-2");
+    const moves = Array.from({ length: 260 }, (_, i) =>
+      station.camera("cam-1").panTilt({ actionType: "move", step: i }),
+    );
+
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, {
+      eventId: moves[0].eventId,
+      receipt: { command: "COVP", status: "OK" },
+    });
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, {
+      eventId: select.eventId,
+      receipt: { command: "COVP", status: "OK" },
+    });
+
+    await expect(select).resolves.toMatchObject({
+      kind: COMMAND_KINDS.SELECT_CAMERA,
+      value: "cam-2",
+      isOk: true,
+    });
+    expect(settledIds).toEqual([select.eventId]);
   });
 });
 
@@ -422,12 +816,12 @@ describe("station subscriptions", () => {
 
     await stationConnected(station);
 
-    emitTo(h, "/port", "CamHeartbeat", { camera: "port_brow_4k" });
+    emitTo(h, NAMESPACE_PORT, EVENTS.camHeartbeat, { camera: "port_brow_4k" });
     await vi.waitFor(() => expect(second).toHaveLength(1));
     expect(first).toHaveLength(1);
 
     unsubFirst();
-    emitTo(h, "/port", "CamHeartbeat", { camera: "port_sci_4k" });
+    emitTo(h, NAMESPACE_PORT, EVENTS.camHeartbeat, { camera: "port_sci_4k" });
     await vi.waitFor(() => expect(second).toHaveLength(2));
     expect(first).toHaveLength(1);
   });
@@ -447,7 +841,7 @@ describe("station subscriptions", () => {
     await stationConnected(port);
     await stationConnected(stbd);
 
-    emitTo(h, "/stbd", "CamHeartbeat", { camera: "stbd_brow_4k" });
+    emitTo(h, NAMESPACE_STARBOARD, EVENTS.camHeartbeat, { camera: "stbd_brow_4k" });
     await vi.waitFor(() => expect(stbdSeen).toHaveLength(1));
     expect(portSeen).toHaveLength(0);
   });
@@ -465,18 +859,19 @@ describe("station subscriptions", () => {
 
     await stationConnected(station);
 
-    emitTo(h, "/port", "CamHeartbeat", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.camHeartbeat, {
       camera: "port_brow_4k",
       pantilt: "y",
       camctrl: "n",
+      owner: "pilot",
     });
-    emitTo(h, "/port", "RecorderHeartbeat", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.recorderHeartbeat, {
       command: "SRVP",
       camera: "Port Brow",
       recording: "true",
       filename: "clip_0001.mov",
     });
-    emitTo(h, "/port", "RecorderHeartbeat", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.recorderHeartbeat, {
       command: "SRPL",
       port_camera: "Port Brow",
       stbd_camera: "Stbd Brow",
@@ -491,12 +886,17 @@ describe("station subscriptions", () => {
       camera: "port_brow_4k",
       hasPanTilt: true,
       isControllable: false,
+      owner: STATIONS.PILOT,
     });
-    expect(recSeen[0]).toMatchObject({ isRecording: true });
+    expect(recSeen[0]).toMatchObject({
+      isRecording: true,
+      filename: "clip_0001.mov",
+    });
     expect(recSeen[1]).toMatchObject({
       isPortRecording: true,
       isStbdRecording: false,
       isProcessingComplete: false,
+      filename: null,
     });
   });
 
@@ -512,7 +912,7 @@ describe("station subscriptions", () => {
     await stationConnected(station);
 
     const beat = (camera: string, recording: string, filename: string) =>
-      emitTo(h, "/port", "RecorderHeartbeat", {
+      emitTo(h, NAMESPACE_PORT, EVENTS.recorderHeartbeat, {
         command: "SRVP",
         camera,
         recording,
@@ -530,7 +930,7 @@ describe("station subscriptions", () => {
     // A new clip after idle fires again.
     beat("Sci Cam", "true", "clip_0003.mov");
     // The pilot-shaped heartbeat never fires.
-    emitTo(h, "/port", "RecorderHeartbeat", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.recorderHeartbeat, {
       command: "SRPL",
       port_camera: "Port Brow",
       stbd_camera: "Stbd Brow",
@@ -554,7 +954,7 @@ describe("station subscriptions", () => {
     await stationConnected(station);
 
     station.record("cam-1");
-    emitTo(h, "/port", "RecorderHeartbeat", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.recorderHeartbeat, {
       command: "SRVP",
       camera: "Cam 1",
       recording: "true",
@@ -574,7 +974,7 @@ describe("station subscriptions", () => {
     await stationConnected(station);
 
     const beat = (camera: string, recording: string, filename: string) =>
-      emitTo(h, "/port", "RecorderHeartbeat", {
+      emitTo(h, NAMESPACE_PORT, EVENTS.recorderHeartbeat, {
         command: "SRVP",
         camera,
         recording,
@@ -605,16 +1005,18 @@ describe("station subscriptions", () => {
 
     await stationConnected(station);
 
-    emitTo(h, "/port", "CamHeartbeat", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.camHeartbeat, {
       camera: "port_brow_4k",
+      owner: "none",
       iso: "NULL_PORT_ISO",
       shutter: "null",
       iris: "F2.8",
       exposure: "AUTO",
       focus_mode: "MF",
     });
-    emitTo(h, "/port", "CamHeartbeat", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.camHeartbeat, {
       camera: "port_brow_4k",
+      owner: "stbd",
       iso: "100",
       focus_mode: "Driver Recv Socket timed out!",
       exposure: "ERR",
@@ -622,6 +1024,7 @@ describe("station subscriptions", () => {
 
     await vi.waitFor(() => expect(camSeen).toHaveLength(2));
     expect(camSeen[0]).toMatchObject({
+      owner: null,
       iso: null,
       shutter: null,
       iris: "F2.8",
@@ -631,6 +1034,7 @@ describe("station subscriptions", () => {
     });
     // A missing-because-absent setting is not a fault; a driver error is.
     expect(camSeen[1]).toMatchObject({
+      owner: STATIONS.STARBOARD,
       iso: "100",
       focus_mode: null,
       exposure: null,
@@ -649,7 +1053,7 @@ describe("station subscriptions", () => {
 
     await stationConnected(station);
 
-    emitTo(h, "/port", "newCameraCommand", {
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, {
       ISO: ["100", "400"],
       SHU: ["1/30"],
       current_settings: {
@@ -691,18 +1095,28 @@ describe("station subscriptions", () => {
 
     await stationConnected(station);
 
-    const cameraArray = [{ camera: "c1", cam_name: "Brow", owner: "port" }];
+    const cameraArray = [
+      { camera: "c1", cam_name: "Brow", owner: "port" },
+      { camera: "c2", cam_name: "Sci", owner: "none" },
+      { camera: "c3", cam_name: "Stbd", owner: "stbd" },
+      { camera: "c4", cam_name: "Pilot", owner: "pilot" },
+    ];
     const inputArray = [{ label: "Brow", value: "input1" }];
     const outputArray = [{ label: "Port Rec", value: "output1" }];
     const settingsMsg = { ISO: ["100"], current_settings: { iso: "100" } };
 
-    emitTo(h, "/port", "newCameraCommand", { camera_array: cameraArray });
-    emitTo(h, "/port", "newCameraCommand", { router_input_array: inputArray });
-    emitTo(h, "/port", "newCameraCommand", { router_output_array: outputArray });
-    emitTo(h, "/port", "newCameraCommand", settingsMsg);
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, { camera_array: cameraArray });
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, { router_input_array: inputArray });
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, { router_output_array: outputArray });
+    emitTo(h, NAMESPACE_PORT, EVENTS.newCameraCommand, settingsMsg);
 
     await vi.waitFor(() => expect(settings).toHaveLength(1));
-    expect(cameras).toEqual([cameraArray]);
+    expect(cameras).toEqual([[
+      { camera: "c1", cam_name: "Brow", owner: STATIONS.PORT },
+      { camera: "c2", cam_name: "Sci", owner: null },
+      { camera: "c3", cam_name: "Stbd", owner: STATIONS.STARBOARD },
+      { camera: "c4", cam_name: "Pilot", owner: STATIONS.PILOT },
+    ]]);
     expect(inputs).toEqual([inputArray]);
     expect(outputs).toEqual([outputArray]);
     // Settings arrive normalized: unreported fields become null.
@@ -740,8 +1154,31 @@ describe("station subscriptions", () => {
     unsubB();
 
     const { namespace, args } = await goodbye;
-    expect(namespace).toBe("/port");
-    expect(args[0]).toEqual({ client: "port" });
+    expect(namespace).toBe(NAMESPACE_PORT);
+    expect(args[0]).toEqual({ client: WS_SERVER_NAMESPACE_PORT });
+  });
+
+  test("onConnectionStatus replays connected and mid-outage disconnected to late subscribers", async () => {
+    let wsClient!: { close(): void };
+    getInterceptor().on("connection", (conn) => { wsClient = conn.client; });
+    createSocketIoHarness();
+
+    const station = makeClient().station(STATIONS.PORT);
+    const live: string[] = [];
+    station.onConnectionStatus(({ status }) => live.push(status));
+    expect(live).toEqual([]);
+    await vi.waitFor(() => expect(live).toEqual(["connected"]));
+
+    const lateConnected: string[] = [];
+    station.onConnectionStatus(({ status }) => lateConnected.push(status))();
+    expect(lateConnected).toEqual(["connected"]);
+
+    wsClient.close();
+    await vi.waitFor(() => expect(live).toEqual(["connected", "disconnected"]));
+
+    const lateOutage: string[] = [];
+    station.onConnectionStatus(({ status }) => lateOutage.push(status))();
+    expect(lateOutage).toEqual(["disconnected"]);
   });
 });
 
@@ -759,8 +1196,8 @@ describe("vehicle-wide channels", () => {
     // Give the root-namespace handshake a beat to complete.
     await new Promise((resolve) => setTimeout(resolve, 10));
 
-    emitTo(h, "/", "NavHeartbeat", { alt: 2.5, dep: 1000 });
-    emitTo(h, "/", "SensorHeartbeat", { t1: 4.1, t2: 4.2, t3: 4.3 });
+    emitTo(h, NAMESPACE_ROOT, EVENTS.navHeartbeat, { alt: 2.5, dep: 1000 });
+    emitTo(h, NAMESPACE_ROOT, EVENTS.sensorHeartbeat, { t1: 4.1, t2: 4.2, t3: 4.3 });
 
     await vi.waitFor(() => expect(nav).toHaveLength(1));
     await vi.waitFor(() => expect(sensor).toHaveLength(1));
@@ -784,7 +1221,7 @@ describe("vehicle-wide channels", () => {
     unsubscribe();
 
     const { namespace, args } = await goodbye;
-    expect(namespace).toBe("/");
+    expect(namespace).toBe(NAMESPACE_ROOT);
     expect(args[0]).toEqual({ client: "" });
   });
 
@@ -798,7 +1235,7 @@ describe("vehicle-wide channels", () => {
     await h.connected;
     await new Promise((resolve) => setTimeout(resolve, 10));
 
-    emitTo(h, "/system", "SystemMessage", {
+    emitTo(h, NAMESPACE_SYSTEM, EVENTS.systemMessage, {
       message: "Recorder unreachable",
       level: "CRITICAL",
     });
@@ -809,10 +1246,61 @@ describe("vehicle-wide channels", () => {
 });
 
 describe("station identity", () => {
-  test("station lookups normalize aliases to one instance", () => {
+  test("repeated station lookups return the same instance and reject invalid IDs", () => {
     const client = makeClient();
-    expect(client.station("port")).toBe(client.station("P"));
-    expect(client.station("/stbd")).toBe(client.station("S"));
-    expect(client.station("PL").id).toBe("PL");
+    expect(client.station(STATIONS.PORT)).toBe(client.station(STATIONS.PORT));
+    expect(client.station(STATIONS.STARBOARD)).not.toBe(
+      client.station(STATIONS.PORT),
+    );
+    expect(client.station(STATIONS.PILOT).id).toBe(STATIONS.PILOT);
+
+    expect(() => client.station(null as unknown as StationId)).toThrow();
+    expect(() => client.station(undefined as unknown as StationId)).toThrow();
+    expect(() =>
+      client.station(WS_SERVER_NAMESPACE_PORT as unknown as StationId),
+    ).toThrow();
+  });
+});
+
+describe("v1.5 REST actions", () => {
+  test("restartEncoder and rebootEncoder POST to v1.5 endpoints and reject on non-2xx or missing endpoint", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce({ ok: true, status: 200 } as Response)
+      .mockResolvedValueOnce({ ok: true, status: 204 } as Response)
+      .mockResolvedValueOnce({ ok: false, status: 503 } as Response)
+      .mockResolvedValueOnce({ ok: false, status: 404 } as Response);
+
+    const client = makeClient();
+    await client.restartEncoder("port/enc 1");
+    await client.rebootEncoder("enc-2");
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      1,
+      "http://example.invalid/api/v1.5/encoder/port%2Fenc%201/restart_encoder",
+      { method: "POST" },
+    );
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      2,
+      "http://example.invalid/api/v1.5/encoder/enc-2/reboot",
+      { method: "POST" },
+    );
+    await expect(client.restartEncoder("enc-1")).rejects.toThrow(/503/);
+    await expect(client.rebootEncoder("enc-2")).rejects.toThrow(/404/);
+
+    const noV15 = makeClient({
+      endpoints: { "1": { server: "http://example.invalid", path: "/" } },
+    });
+    await expect(noV15.restartEncoder("enc-1")).rejects.toThrow(/1\.5/);
+  });
+
+  test("restartServer issues a no-cors GET to the current host's /restart", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue({ ok: true, status: 200 } as Response);
+    await makeClient().restartServer();
+    expect(fetchSpy).toHaveBeenCalledWith(
+      `https://${globalThis.location.hostname}/restart`,
+      { method: "GET", mode: "no-cors" },
+    );
   });
 });

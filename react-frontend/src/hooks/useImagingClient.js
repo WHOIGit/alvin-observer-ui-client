@@ -3,11 +3,27 @@
 // issue semantic commands on it, and listeners subscribe to typed channels
 // with plain callbacks. Nothing at this level knows the wire protocol.
 
-import { useEffect, useMemo, useRef } from "react";
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { getSharedImagingClient } from "../lib/imaging-client";
 
+export const ImagingClientContext = createContext(null);
+
+export function ImagingClientProvider({ client, children }) {
+  return React.createElement(
+    ImagingClientContext.Provider,
+    { value: client },
+    children
+  );
+}
+
 export function useImagingClient() {
-  return getSharedImagingClient();
+  return useContext(ImagingClientContext) ?? getSharedImagingClient();
 }
 
 // Keeps the latest callback in a ref so subscriptions survive re-renders
@@ -28,15 +44,15 @@ function useStableHandler(callback) {
 }
 
 function makeStationChannelHook(channelName) {
-  return function useStationChannel(observerSide, callback) {
+  return function useStationChannel(stationId, callback) {
     const client = useImagingClient();
     const handler = useStableHandler(callback);
     useEffect(() => {
-      // null/undefined means "no station" — subscribe nowhere rather than
-      // letting the station lookup coerce it to the pilot.
-      if (observerSide == null) return undefined;
-      return client.station(observerSide)[channelName](handler);
-    }, [client, observerSide, handler]);
+      // null/undefined means no station is selected yet (e.g. an observer
+      // console before Port or Starboard is chosen).
+      if (stationId == null) return undefined;
+      return client.station(stationId)[channelName](handler);
+    }, [client, stationId, handler]);
   };
 }
 
@@ -61,13 +77,13 @@ export const useCameraSettings = makeStationChannelHook("onCameraSettings");
 // Like the other station-channel hooks, but with an optional stable predicate
 // that filters results at the source (see Station.onCommandResult). Pass a
 // module-level predicate so the subscription identity stays stable.
-export function useCommandResult(observerSide, callback, shouldDeliver) {
+export function useCommandResult(stationId, callback, shouldDeliver) {
   const client = useImagingClient();
   const handler = useStableHandler(callback);
   useEffect(() => {
-    if (observerSide == null) return undefined;
-    return client.station(observerSide).onCommandResult(handler, shouldDeliver);
-  }, [client, observerSide, handler, shouldDeliver]);
+    if (stationId == null) return undefined;
+    return client.station(stationId).onCommandResult(handler, shouldDeliver);
+  }, [client, stationId, handler, shouldDeliver]);
 }
 
 // Vehicle-wide channels

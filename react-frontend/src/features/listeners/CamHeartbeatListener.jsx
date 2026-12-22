@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { isEqual } from "lodash";
 import { useCamHeartbeat } from "../../hooks/useImagingClient";
-import { normalizeStationId } from "../../lib/imaging-client";
 import {
   selectOwnStationId,
   storeCamHeartbeat,
@@ -14,7 +13,7 @@ import {
 export default function CamHeartbeatListener({ station = null }) {
   const dispatch = useDispatch();
   const ownStationId = useSelector(selectOwnStationId);
-  const stationId = normalizeStationId(station || ownStationId);
+  const stationId = station ?? ownStationId;
 
   // The store ignores eventId/timestamp churn, so skip the dispatch entirely
   // when nothing else changed — a no-op dispatch still re-runs every

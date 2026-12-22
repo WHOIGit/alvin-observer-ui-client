@@ -1,117 +1,96 @@
 import { afterEach, expect, test, vi } from "vitest";
 import React from "react";
-import { cleanup } from "@testing-library/react";
-import { createSocketIoHarness } from "../../../tests/socket.io-harness";
-import {
-  emitTo,
-  makeCameraControlsStore,
-  stationConnected,
-} from "../../../tests/imaging-test-utils";
+import { act, cleanup } from "@testing-library/react";
+import { createMockImagingClient } from "../../../tests/mock-imaging-client";
+import { makeCameraControlsStore } from "../../../tests/imaging-test-utils";
 import { renderWithProviders } from "../../../tests/renderWithProviders";
-import { getSharedImagingClient } from "../../lib/imaging-client";
+import { COMMAND_KINDS, STATIONS } from "../../lib/imaging-client";
 import NewCameraCommandListener from "./NewCameraCommandListener.jsx";
 
 afterEach(() => {
   cleanup();
-  getSharedImagingClient().close();
+  vi.restoreAllMocks();
 });
 
-test("routes configuration broadcasts into Redux", async () => {
-  const h = createSocketIoHarness();
-  const store = makeCameraControlsStore({ ownStationId: "P" });
-  renderWithProviders(<NewCameraCommandListener />, { store });
+test("routes configuration broadcasts into Redux", () => {
+  const client = createMockImagingClient();
+  const store = makeCameraControlsStore({ ownStationId: STATIONS.PORT });
+  renderWithProviders(<NewCameraCommandListener />, { store, client });
 
-  await stationConnected(getSharedImagingClient().station("P"));
-
-  const cameraArray = [{ camera: "c1", cam_name: "Brow", owner: "port" }];
+  const cameraArray = [{ camera: "c1", cam_name: "Brow", owner: STATIONS.PORT }];
   const inputArray = [{ label: "Brow", value: "input1" }];
   const outputArray = [{ label: "Port Rec", value: "output1" }];
+  const station = client.station(STATIONS.PORT);
 
-  emitTo(h, "/port", "newCameraCommand", { camera_array: cameraArray });
-  emitTo(h, "/port", "newCameraCommand", { router_input_array: inputArray });
-  emitTo(h, "/port", "newCameraCommand", { router_output_array: outputArray });
-  emitTo(h, "/port", "newCameraCommand", {
-    ISO: ["100", "400"],
-    SHU: ["1/30"],
-    IRS: ["F2.8"],
-    current_settings: { ISO: "100" },
+  act(() => {
+    station.emit.cameraList(cameraArray);
+    station.emit.routerInputs(inputArray);
+    station.emit.routerOutputs(outputArray);
+    station.emit.cameraSettings({
+      ISO: ["100", "400"],
+      SHU: ["1/30"],
+      IRS: ["F2.8"],
+      current_settings: { iso: "100" },
+    });
   });
 
-  await vi.waitFor(() =>
-    expect(store.getState().cameraControls.currentCamData?.ISO).toEqual([
-      "100",
-      "400",
-    ])
-  );
   const state = store.getState().cameraControls;
   expect(state.allCameras).toEqual(cameraArray);
   expect(state.routerInputs).toEqual(inputArray);
   expect(state.routerOutputs).toEqual(outputArray);
+  expect(state.currentCamData).toEqual({
+    ISO: ["100", "400"],
+    SHU: ["1/30"],
+    IRS: ["F2.8"],
+    currentSettings: { iso: "100" },
+  });
 });
 
-test("successful command results apply to the live camera state", async () => {
-  const h = createSocketIoHarness((h, expectEmit) => {
-    h.gotSelect = expectEmit("newCameraCommand");
-    h.gotIso = expectEmit("newCameraCommand");
-  });
-
-  const cameraArray = [{ camera: "c1", cam_name: "Brow", owner: "port" }];
+test("applies mirrored command results and skips high-frequency kinds", () => {
+  const client = createMockImagingClient();
+  const cameraArray = [{ camera: "c1", cam_name: "Brow", owner: STATIONS.PORT }];
   const store = makeCameraControlsStore({
-    ownStationId: "P",
+    ownStationId: STATIONS.PORT,
     allCameras: cameraArray as any,
     currentCamData: { currentSettings: { iso: "100" } } as any,
   });
-  renderWithProviders(<NewCameraCommandListener />, { store });
+  renderWithProviders(<NewCameraCommandListener />, { store, client });
 
-  const station = getSharedImagingClient().station("P");
-  await stationConnected(station);
+  const station = client.station(STATIONS.PORT);
+  const dispatchSpy = vi.spyOn(store, "dispatch");
 
-  const select = station.selectCamera("c1");
-  const iso = station.camera("c1").setIso("400");
-  await h.gotSelect;
-  await h.gotIso;
-
-  emitTo(h, "/port", "newCameraCommand", {
-    eventId: select.eventId,
-    receipt: { command: "COVP", status: "OK" },
+  act(() => {
+    station.camera("c1").panTilt({ distance: 10 }).resolve();
   });
-  emitTo(h, "/port", "newCameraCommand", {
-    eventId: iso.eventId,
-    receipt: { command: "COVP", status: "OK" },
+  expect(dispatchSpy).not.toHaveBeenCalled();
+
+  act(() => {
+    station.selectCamera("c1").resolve();
+    station.camera("c1").setIso("400").resolve();
   });
 
-  await vi.waitFor(() =>
-    expect(
-      store.getState().cameraControls.currentCamData.currentSettings.iso
-    ).toBe("400")
-  );
   expect(store.getState().cameraControls.activeCamera).toEqual(cameraArray[0]);
+  expect(store.getState().cameraControls.currentCamData.currentSettings.iso).toBe("400");
 });
 
-test("a failed command result leaves state untouched", async () => {
-  const h = createSocketIoHarness((h, expectEmit) => {
-    h.gotCmd = expectEmit("newCameraCommand");
-  });
-
+test("leaves state untouched on a failed command result", () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const client = createMockImagingClient();
   const store = makeCameraControlsStore({
-    ownStationId: "S",
+    ownStationId: STATIONS.STARBOARD,
     currentCamData: { currentSettings: { shu: "1/30" } } as any,
   });
-  renderWithProviders(<NewCameraCommandListener />, { store });
+  renderWithProviders(<NewCameraCommandListener />, { store, client });
 
-  const station = getSharedImagingClient().station("S");
-  await stationConnected(station);
-
-  const shutter = station.camera(null).setShutter("1/60");
-  await h.gotCmd;
-
-  emitTo(h, "/stbd", "newCameraCommand", {
-    eventId: shutter.eventId,
-    receipt: { command: "COVS", status: "ERR" },
+  act(() => {
+    client.station(STATIONS.STARBOARD).emit.commandResult({
+      kind: COMMAND_KINDS.SET_SHUTTER,
+      value: "1/60",
+      isOk: false,
+      eventId: "evt-err",
+      receipt: { receipt: { status: "ERR" } },
+    });
   });
 
-  await expect(shutter).rejects.toThrow();
-  expect(
-    store.getState().cameraControls.currentCamData.currentSettings.shu
-  ).toBe("1/30");
+  expect(store.getState().cameraControls.currentCamData.currentSettings.shu).toBe("1/30");
 });

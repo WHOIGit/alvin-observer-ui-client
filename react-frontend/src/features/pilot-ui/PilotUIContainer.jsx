@@ -13,11 +13,7 @@ import CamHeartbeatListener from "../listeners/CamHeartbeatListener";
 import NewCameraCommandListener from "../listeners/NewCameraCommandListener";
 import RecorderHeartbeatListener from "../listeners/RecorderHeartbeatListener";
 import ConnectionStatusListener from "../listeners/ConnectionStatusListener";
-import {
-  VIDEO_STREAM_CONFIG,
-  WS_SERVER_NAMESPACE_PORT,
-  WS_SERVER_NAMESPACE_STARBOARD,
-} from "../../config";
+import { VIDEO_STREAM_CONFIG } from "../../config";
 import { STATIONS } from "../../lib/imaging-client";
 import { useWarmStreams } from "../camera-controls/WebRtcProvider";
 import { ObservedCameraProvider } from "../camera-controls/ObservedCameraProvider";

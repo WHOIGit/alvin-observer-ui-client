@@ -2,99 +2,57 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import React from "react";
 import { cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createSocketIoHarness } from "../../../tests/socket.io-harness";
+import { createMockImagingClient } from "../../../tests/mock-imaging-client";
 import { makeCameraControlsStore } from "../../../tests/imaging-test-utils";
-import { NEW_CAMERA_COMMAND_EVENT } from "../../config.js";
-import { ACTIONS } from "../../lib/imaging-client";
-import { SOCKET_USER_SCENARIOS } from "../../../tests/socket-user-scenarios";
+import { renderWithProviders } from "../../../tests/renderWithProviders";
+import { STATIONS } from "../../lib/imaging-client";
 import SetCaptureInterval from "./SetCaptureInterval.jsx";
 import { ObservedCameraProvider } from "./ObservedCameraProvider";
-import { renderWithProviders } from "../../../tests/renderWithProviders";
+
+const realError = console.error;
+beforeEach(() => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation((...args) => {
+    if (args.join(" ").includes("act(")) realError(...args);
+  });
+});
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
 });
 
-let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
-beforeEach(() => {
-  consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+function setup(captureInterval: string) {
+  const client = createMockImagingClient();
+  const store = makeCameraControlsStore({
+    ownStationId: STATIONS.PORT,
+    camHeartbeats: { [STATIONS.PORT]: { capture_interval: captureInterval } },
+  });
+  const view = renderWithProviders(
+    <ObservedCameraProvider>
+      <SetCaptureInterval />
+    </ObservedCameraProvider>,
+    { store, client },
+  );
+  return { cam: client.station(STATIONS.PORT).camera(null), ...view };
+}
+
+test("sets selected capture interval on Start", async () => {
+  const user = userEvent.setup();
+  const { cam, getByRole } = setup("0");
+
+  await user.click(getByRole("combobox"));
+  await user.click(await screen.findByRole("option", { name: "20 secs" }));
+  await user.click(getByRole("button", { name: "Start" }));
+
+  expect(cam.setCaptureInterval).toHaveBeenCalledWith("20");
 });
-afterEach(() => {
-  consoleErrorSpy.mockRestore();
+
+test("stops capture interval with 0 on Stop", async () => {
+  const user = userEvent.setup();
+  const { cam, getByRole } = setup("20");
+
+  await user.click(getByRole("button", { name: "Stop" }));
+
+  expect(cam.setCaptureInterval).toHaveBeenCalledWith("0");
 });
-
-test.each(SOCKET_USER_SCENARIOS)(
-  "emits Start capture interval payload with selected value ($name)",
-  async (scenario) => {
-    const user = userEvent.setup();
-    const h = createSocketIoHarness((h, expectEmit) => {
-      h.gotCmd = expectEmit(NEW_CAMERA_COMMAND_EVENT);
-    });
-
-    const store = makeCameraControlsStore({
-      ownStationId: scenario.stationId,
-      camHeartbeats: { [scenario.stationId]: { capture_interval: "0" } },
-    });
-
-    const { getByRole, getByText } = renderWithProviders(
-      <ObservedCameraProvider>
-        <SetCaptureInterval />
-      </ObservedCameraProvider>,
-      {
-        store,
-      },
-    );
-
-    await h.connected;
-    await user.click(getByRole("combobox"));
-    const opt = await screen.findByRole("option", { name: "20 secs" });
-    await user.click(opt);
-    await user.click(getByText("Start"));
-
-    const { namespace, args } = await h.gotCmd;
-    expect(namespace).toBe(scenario.namespace);
-    expect(args[0]).toEqual({
-      eventId: expect.any(String),
-      timestamp: expect.any(String),
-      camera: null,
-      command: scenario.cameraCommand,
-      action: { name: ACTIONS.stillImageCapture, value: "20" },
-    });
-  },
-);
-
-test.each(SOCKET_USER_SCENARIOS)(
-  "emits Stop capture interval payload with value 0 ($name)",
-  async (scenario) => {
-    const user = userEvent.setup();
-    const h = createSocketIoHarness((h, expectEmit) => {
-      h.gotCmd = expectEmit(NEW_CAMERA_COMMAND_EVENT);
-    });
-
-    const store = makeCameraControlsStore({
-      ownStationId: scenario.stationId,
-      camHeartbeats: { [scenario.stationId]: { capture_interval: "20" } },
-    });
-
-    const { getByText } = renderWithProviders(
-      <ObservedCameraProvider>
-        <SetCaptureInterval />
-      </ObservedCameraProvider>,
-      {
-      store,
-    });
-
-    await h.connected;
-    await user.click(getByText("Stop"));
-
-    const { namespace, args } = await h.gotCmd;
-    expect(namespace).toBe(scenario.namespace);
-    expect(args[0]).toEqual({
-      eventId: expect.any(String),
-      timestamp: expect.any(String),
-      camera: null,
-      command: scenario.cameraCommand,
-      action: { name: ACTIONS.stillImageCapture, value: "0" },
-    });
-  },
-);
