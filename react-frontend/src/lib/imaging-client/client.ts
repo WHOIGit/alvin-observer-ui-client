@@ -39,7 +39,6 @@ import type {
 import type {
   CameraArrayEntry,
   CameraCommandBody,
-  CameraSettingsPayload,
   CommandReceipt,
   NavHeartbeat,
   RouterPortEntry,
@@ -94,13 +93,13 @@ const DRIVE_STOP_DELAY_MS = 10;
  */
 const PAN_TILT_RESEND_MS = 100;
 
-/** Context shared by station-level commands. */
+/** Escape-hatch context for low-level Station.send(). */
 export interface CommandContext {
   /** The station's active camera; becomes the payload's `camera` field. */
   activeCamera?: string | null;
 }
 
-export interface RecordOptions extends CommandContext {
+export interface RecordOptions {
   /**
    * Override for the previously recorded camera's ID, which the legacy
    * protocol requires on non-delegated record-source commands. When
@@ -210,7 +209,7 @@ export interface Station {
   camera(id: string | null): CameraHandle;
 
   // Commands
-  selectCamera(cameraId: string, context?: CommandContext): SentCommand;
+  selectCamera(cameraId: string): SentCommand;
   /**
    * Ask the server to broadcast the camera's settings options
    * (current_settings). The legacy protocol has no dedicated request;
@@ -218,8 +217,8 @@ export interface Station {
    */
   requestCameraSettings(cameraId: string): SentCommand;
   record(cameraId: string, options?: RecordOptions): SentCommand;
-  stopRecording(options?: Omit<RecordOptions, "previousCamera">): SentCommand;
-  takeRoute(input: string, output: string, context?: CommandContext): SentCommand;
+  stopRecording(options?: { as?: StationId }): SentCommand;
+  takeRoute(input: string, output: string): SentCommand;
   /** Escape hatch for actions without a dedicated method. */
   send(body: CameraCommandBody, context?: CommandContext): SentCommand;
 
@@ -379,15 +378,25 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
     // legacy hook had — instead of resurrecting the connection.
     let lastSendSocket: Socket | null = null;
 
-    // Station-level telemetry the command builders draw on: the camera
-    // list (to resolve the recorder's display names to camera IDs) and the
-    // recorder's current source.
+    // Station-level telemetry the command builders draw on: the active
+    // camera, the camera list (to resolve the recorder's display names to
+    // camera IDs), and the recorder's current source.
+    let latestActiveCamera: string | null = null;
     let latestCameraList: CameraArrayEntry[] = [];
     let latestRecorderSource: string | null = null;
     let latestActiveRecording:
       | { camera: string; filename: string }
       | null
       | undefined;
+
+    stationResets.set(id, () => {
+      pendingAcks.clear();
+      lastSendSocket = null;
+      latestActiveCamera = null;
+      latestCameraList = [];
+      latestRecorderSource = null;
+      latestActiveRecording = undefined;
+    });
 
     // These listeners ride on whatever socket currently backs this
     // namespace, without holding a reference of their own. Sockets are
@@ -398,6 +407,10 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
       if (stationListenersAttached.has(socket)) return;
       stationListenersAttached.add(socket);
       latestActiveRecording = undefined;
+      socket.on(EVENTS.camHeartbeat, (msg) => {
+        const heartbeat = normalizeCamHeartbeat(msg);
+        latestActiveCamera = heartbeat.camera ?? null;
+      });
       socket.on(EVENTS.recorderHeartbeat, (msg) => {
         const heartbeat = normalizeRecorderHeartbeat(msg);
         // Only the observer-shaped heartbeat names the recorder's source.
@@ -432,6 +445,13 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
           payload: pending.payload,
           receipt,
         };
+        if (
+          result.isOk &&
+          pending.kind === COMMAND_KINDS.SELECT_CAMERA &&
+          typeof result.value === "string"
+        ) {
+          latestActiveCamera = result.value;
+        }
         if (result.isOk) {
           pending.resolve(result);
         } else {
@@ -709,18 +729,26 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
       camera,
 
       send(body, context) {
-        return sendCommand(null, body, context);
+        return sendCommand(null, body, {
+          activeCamera:
+            context?.activeCamera !== undefined
+              ? context.activeCamera
+              : latestActiveCamera,
+        });
       },
 
-      selectCamera(cameraId, context) {
+      selectCamera(cameraId) {
         return sendCommand(
           COMMAND_KINDS.SELECT_CAMERA,
           { action: { name: ACTIONS.videoSource, value: cameraId } },
-          context
+          { activeCamera: latestActiveCamera }
         );
       },
 
       requestCameraSettings(cameraId) {
+        if (latestActiveCamera === null) {
+          latestActiveCamera = cameraId;
+        }
         return sendCommand(
           COMMAND_KINDS.SELECT_CAMERA,
           { action: { name: ACTIONS.videoSource, value: cameraId } },
@@ -751,7 +779,7 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
           body.observerSideOverride = delegationTarget(options.as);
         }
         return sendCommand(COMMAND_KINDS.RECORD, body, {
-          activeCamera: options.activeCamera,
+          activeCamera: options.as === undefined ? latestActiveCamera : null,
         });
       },
 
@@ -763,15 +791,15 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
           body.observerSideOverride = delegationTarget(options.as);
         }
         return sendCommand(COMMAND_KINDS.STOP_RECORDING, body, {
-          activeCamera: options.activeCamera,
+          activeCamera: options.as === undefined ? latestActiveCamera : null,
         });
       },
 
-      takeRoute(input, output, context) {
+      takeRoute(input, output) {
         return sendCommand(
           COMMAND_KINDS.TAKE_ROUTE,
           { action: { name: ACTIONS.router, value: { input, output } } },
-          context
+          { activeCamera: latestActiveCamera }
         );
       },
 
@@ -916,6 +944,7 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
   }
 
   const stations = new Map<StationId, Station>();
+  const stationResets = new Map<StationId, () => void>();
   const recordGenerations = new Map<StationId, number>();
 
   function getRecordGeneration(stationId: StationId): number {
@@ -983,6 +1012,9 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
 
     close() {
       recordGenerations.clear();
+      for (const reset of stationResets.values()) {
+        reset();
+      }
       pool.closeAll();
     },
   };

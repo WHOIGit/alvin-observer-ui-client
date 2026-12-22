@@ -87,12 +87,12 @@ export default function SelectVideoSource({ showLabel }) {
     const entry = camerasRef.current.find(
       (item) => item.camera === selectedCameraId
     );
-    const rawOwner =
+    const owner =
       entry?.owner ??
       (camHeartbeatRef.current?.camera === selectedCameraId
         ? camHeartbeatRef.current?.owner
         : null);
-    return isStationOwner(ownStationIdRef.current, rawOwner);
+    return isStationOwner(ownStationIdRef.current, owner);
   };
 
   const handleSendMessage = async (event) => {
@@ -113,7 +113,7 @@ export default function SelectVideoSource({ showLabel }) {
     // outcome that updates activeCamera in the store. A failed or missing
     // receipt hands control back (via the timeout) instead of wedging the
     // menu until the receipt shows up.
-    const command = station.selectCamera(selectedCameraId, { activeCamera });
+    const command = station.selectCamera(selectedCameraId);
     let confirmTimer;
     try {
       await Promise.race([
