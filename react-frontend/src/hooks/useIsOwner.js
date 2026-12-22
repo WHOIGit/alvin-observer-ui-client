@@ -1,26 +1,18 @@
 import { useSelector } from "react-redux";
-import { normalizeStationId, STATIONS } from "../lib/imaging-client";
+import { STATIONS } from "../lib/imaging-client";
 import {
   selectCamHeartbeatData,
   selectOwnStationId,
   selectActiveCamera,
 } from "../features/camera-controls/cameraControlsSlice";
 
-// check if CamHeartbeat owner and ObserverSide match.
-// also need to check if activeCamera matches the camHeartBeat camera,
-// there can be a delay in the confirmation message from the Imaging Server on cam change
-//
-// return true if port/P and stbd/S and activeCamera matches
+// Check whether this station owns the active camera. Also verifies that
+// activeCamera matches the CamHeartbeat camera, since there can be a delay
+// before the server confirms a camera change.
 
 export function isStationOwner(stationId, cameraOwner) {
   if (!stationId) return false;
-  // The pilot always owns; otherwise the camera's owner station must match
-  // this console's station. normalizeStationId owns the wire-name to
-  // station-id mapping, so no wire vocabulary leaks here.
-  return (
-    stationId === STATIONS.PILOT ||
-    normalizeStationId(cameraOwner) === stationId
-  );
+  return stationId === STATIONS.PILOT || cameraOwner === stationId;
 }
 
 export default function useIsOwner() {
