@@ -3,11 +3,27 @@
 // issue semantic commands on it, and listeners subscribe to typed channels
 // with plain callbacks. Nothing at this level knows the wire protocol.
 
-import { useEffect, useMemo, useRef } from "react";
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { getSharedImagingClient } from "../lib/imaging-client";
 
+const ImagingClientContext = createContext(null);
+
+export function ImagingClientProvider({ client, children }) {
+  return React.createElement(
+    ImagingClientContext.Provider,
+    { value: client },
+    children
+  );
+}
+
 export function useImagingClient() {
-  return getSharedImagingClient();
+  return useContext(ImagingClientContext) ?? getSharedImagingClient();
 }
 
 // Keeps the latest callback in a ref so subscriptions survive re-renders

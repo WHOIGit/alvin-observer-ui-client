@@ -3,10 +3,9 @@ import { Box, IconButton, Tooltip } from "@mui/material";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import PowerSettingsNewIcon from "@mui/icons-material/PowerSettingsNew";
 // local
-import { getSharedImagingClient } from "../../lib/imaging-client";
+import { useImagingClient } from "../../hooks/useImagingClient";
 
-function encoderAction(name, action) {
-  const client = getSharedImagingClient();
+function encoderAction(client, name, action) {
   const request =
     action === "reboot" ? client.rebootEncoder(name) : client.restartEncoder(name);
   return request.catch((error) => {
@@ -17,6 +16,7 @@ function encoderAction(name, action) {
 // Small restart/reboot controls for a single encoder, shown under its router
 // preview.
 export default function EncoderActions({ name }) {
+  const client = useImagingClient();
   return (
     <Box sx={{ display: "flex", justifyContent: "center", gap: 0.5, mt: 0.5 }}>
       <Tooltip title={`Restart encoder — ${name}`}>
@@ -24,7 +24,7 @@ export default function EncoderActions({ name }) {
           size="small"
           color="inherit"
           aria-label={`Restart encoder ${name}`}
-          onClick={() => encoderAction(name, "restart_encoder")}
+          onClick={() => encoderAction(client, name, "restart_encoder")}
         >
           <RestartAltIcon fontSize="small" />
         </IconButton>
@@ -34,7 +34,7 @@ export default function EncoderActions({ name }) {
           size="small"
           color="inherit"
           aria-label={`Reboot ${name}`}
-          onClick={() => encoderAction(name, "reboot")}
+          onClick={() => encoderAction(client, name, "reboot")}
         >
           <PowerSettingsNewIcon fontSize="small" />
         </IconButton>
