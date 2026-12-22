@@ -250,11 +250,11 @@ describe("station commands", () => {
     });
 
     const client = makeClient();
-    client.station("PL").takeRoute("input3", "output7", { activeCamera: "pilot_cam" });
+    client.station("PL").takeRoute("input3", "output7");
 
     await h.connected;
     const { args } = await h.gotCmd;
-    expect(args[0].camera).toBe("pilot_cam");
+    expect(args[0].camera).toBe(null);
     expect(args[0].action).toEqual({
       name: "RTR",
       value: { input: "input3", output: "output7" },

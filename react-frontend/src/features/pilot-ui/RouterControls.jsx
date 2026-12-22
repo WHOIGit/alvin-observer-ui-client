@@ -5,7 +5,7 @@ import makeStyles from '@mui/styles/makeStyles';
 import { Grid, Button, Box } from "@mui/material";
 import { blue, green, deepOrange } from "@mui/material/colors";
 // local
-import { useObservedCamera, useObservedStation } from "../camera-controls/ObservedCameraProvider";
+import { useObservedStation } from "../camera-controls/ObservedCameraProvider";
 import ProcessingStatusChip from "./ProcessingStatusChip";
 import {
   selectRouterInputs,
@@ -46,7 +46,6 @@ export default function RouterControls() {
   const [outputValue, setOutputValue] = useState(null);
 
   const station = useObservedStation();
-  const camera = useObservedCamera();
 
   const routerInputs = useSelector(selectRouterInputs);
   const routerOutputs = useSelector(selectRouterOutputs);
@@ -55,7 +54,7 @@ export default function RouterControls() {
   // disable Take button until both values have been selected
   const disabled = !inputValue || !outputValue;
   const handleSendMessage = () => {
-    station.takeRoute(inputValue, outputValue, { activeCamera: camera.id });
+    station.takeRoute(inputValue, outputValue);
     // reset local values
     setInputValue(null);
     setOutputValue(null);
