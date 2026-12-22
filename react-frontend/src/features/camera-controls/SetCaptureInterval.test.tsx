@@ -2,99 +2,118 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import React from "react";
 import { cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createSocketIoHarness } from "../../../tests/socket.io-harness";
+import {
+  createFakeImagingClient,
+  STATION_SCENARIOS,
+} from "../../../tests/fake-imaging-client";
 import { makeCameraControlsStore } from "../../../tests/imaging-test-utils";
-import { NEW_CAMERA_COMMAND_EVENT } from "../../config.js";
-import { ACTIONS } from "../../lib/imaging-client";
-import { SOCKET_USER_SCENARIOS } from "../../../tests/socket-user-scenarios";
+import { renderWithProviders } from "../../../tests/renderWithProviders";
 import SetCaptureInterval from "./SetCaptureInterval.jsx";
 import { ObservedCameraProvider } from "./ObservedCameraProvider";
-import { renderWithProviders } from "../../../tests/renderWithProviders";
+
+const realConsoleError = console.error;
+const realConsoleWarn = console.warn;
+let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
+let consoleWarnSpy: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  // SetCaptureInterval initializes its MUI <Select> value to `null` before its
+  // mount effect runs, which logs initial null/uncontrolled Select warnings;
+  // forward any unexpected errors (including React act() warnings) untouched.
+  consoleErrorSpy = vi
+    .spyOn(console, "error")
+    .mockImplementation((...args: unknown[]) => {
+      const msg = args.map(String).join(" ");
+      if (
+        msg.includes("`value` prop on `input` should not be null") ||
+        msg.includes("changing an uncontrolled input to be controlled")
+      ) {
+        return;
+      }
+      realConsoleError(...args);
+    });
+  consoleWarnSpy = vi
+    .spyOn(console, "warn")
+    .mockImplementation((...args: unknown[]) => {
+      const msg = args.map(String).join(" ");
+      if (msg.includes("MUI: You have provided an out-of-range value `null`")) {
+        return;
+      }
+      realConsoleWarn(...args);
+    });
+});
 
 afterEach(() => {
   cleanup();
-});
-
-let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
-beforeEach(() => {
-  consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-});
-afterEach(() => {
   consoleErrorSpy.mockRestore();
+  consoleWarnSpy.mockRestore();
 });
 
-test.each(SOCKET_USER_SCENARIOS)(
-  "emits Start capture interval payload with selected value ($name)",
+test.each(STATION_SCENARIOS)(
+  "starts capture interval with selected seconds ($name)",
   async (scenario) => {
     const user = userEvent.setup();
-    const h = createSocketIoHarness((h, expectEmit) => {
-      h.gotCmd = expectEmit(NEW_CAMERA_COMMAND_EVENT);
-    });
-
+    const client = createFakeImagingClient();
     const store = makeCameraControlsStore({
-      ownStationId: scenario.stationId,
-      camHeartbeats: { [scenario.stationId]: { capture_interval: "0" } },
+      ownStationId: scenario.stationId as any,
+      activeCamera: { camera: "cam-1", cam_name: "Cam 1" } as any,
+      camHeartbeats: {
+        [scenario.stationId]: { camera: "cam-1", capture_interval: "0" },
+      } as any,
     });
 
     const { getByRole, getByText } = renderWithProviders(
       <ObservedCameraProvider>
         <SetCaptureInterval />
       </ObservedCameraProvider>,
-      {
-        store,
-      },
+      { store, client },
     );
 
-    await h.connected;
     await user.click(getByRole("combobox"));
     const opt = await screen.findByRole("option", { name: "20 secs" });
     await user.click(opt);
     await user.click(getByText("Start"));
 
-    const { namespace, args } = await h.gotCmd;
-    expect(namespace).toBe(scenario.namespace);
-    expect(args[0]).toEqual({
-      eventId: expect.any(String),
-      timestamp: expect.any(String),
-      camera: null,
-      command: scenario.cameraCommand,
-      action: { name: ACTIONS.stillImageCapture, value: "20" },
-    });
+    expect(client.station(scenario.stationId).commands).toEqual([
+      expect.objectContaining({
+        stationId: scenario.stationId,
+        cameraId: "cam-1",
+        method: "setCaptureInterval",
+        value: "20",
+      }),
+    ]);
   },
 );
 
-test.each(SOCKET_USER_SCENARIOS)(
-  "emits Stop capture interval payload with value 0 ($name)",
+test.each(STATION_SCENARIOS)(
+  "stops capture interval by sending zero ($name)",
   async (scenario) => {
     const user = userEvent.setup();
-    const h = createSocketIoHarness((h, expectEmit) => {
-      h.gotCmd = expectEmit(NEW_CAMERA_COMMAND_EVENT);
-    });
-
+    const client = createFakeImagingClient();
     const store = makeCameraControlsStore({
-      ownStationId: scenario.stationId,
-      camHeartbeats: { [scenario.stationId]: { capture_interval: "20" } },
+      ownStationId: scenario.stationId as any,
+      activeCamera: { camera: "cam-1", cam_name: "Cam 1" } as any,
+      camHeartbeats: {
+        [scenario.stationId]: { camera: "cam-1", capture_interval: "20" },
+      } as any,
     });
 
     const { getByText } = renderWithProviders(
       <ObservedCameraProvider>
         <SetCaptureInterval />
       </ObservedCameraProvider>,
-      {
-      store,
-    });
+      { store, client },
+    );
 
-    await h.connected;
     await user.click(getByText("Stop"));
 
-    const { namespace, args } = await h.gotCmd;
-    expect(namespace).toBe(scenario.namespace);
-    expect(args[0]).toEqual({
-      eventId: expect.any(String),
-      timestamp: expect.any(String),
-      camera: null,
-      command: scenario.cameraCommand,
-      action: { name: ACTIONS.stillImageCapture, value: "0" },
-    });
+    expect(client.station(scenario.stationId).commands).toEqual([
+      expect.objectContaining({
+        stationId: scenario.stationId,
+        cameraId: "cam-1",
+        method: "setCaptureInterval",
+        value: "0",
+      }),
+    ]);
   },
 );

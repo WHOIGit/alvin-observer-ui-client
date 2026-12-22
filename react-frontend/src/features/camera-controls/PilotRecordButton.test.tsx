@@ -1,79 +1,101 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import React from "react";
-import { cleanup } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { createSocketIoHarness } from "../../../tests/socket.io-harness";
+import { act, cleanup, fireEvent } from "@testing-library/react";
+import { createFakeImagingClient } from "../../../tests/fake-imaging-client";
 import { makeCameraControlsStore } from "../../../tests/imaging-test-utils";
-import {
-  NEW_CAMERA_COMMAND_EVENT,
-  WS_SERVER_NAMESPACE_PILOT,
-} from "../../config.js";
-import { ACTIONS, getSharedImagingClient } from "../../lib/imaging-client";
-import PilotRecordButton from "./PilotRecordButton.jsx";
-import { ObservedCameraProvider } from "./ObservedCameraProvider";
 import { renderWithProviders } from "../../../tests/renderWithProviders";
-import { SOCKET_USER_SCENARIOS } from "../../../tests/socket-user-scenarios";
+import { STATIONS } from "../../lib/imaging-client";
+import type { StationId } from "../../lib/imaging-client";
+import PilotRecordButton from "./PilotRecordButton.jsx";
+import { ObservedCameraProvider as RawObservedCameraProvider } from "./ObservedCameraProvider";
 
-afterEach(() => {
-  cleanup();
-  // This file pins station connections through the shared client; tear them
-  // down so the next test's harness observes fresh connections.
-  getSharedImagingClient().close();
+const ObservedCameraProvider = RawObservedCameraProvider as React.ComponentType<{
+  station?: StationId | string | null;
+  children?: React.ReactNode;
+}>;
+
+beforeEach(() => {
+  vi.useFakeTimers();
 });
 
-test.each([
+afterEach(() => {
+  act(() => {
+    vi.runOnlyPendingTimers();
+  });
+  cleanup();
+  vi.useRealTimers();
+});
+
+const MIRROR_STATIONS = [
   {
-    station: "P",
-    override: "port",
+    station: STATIONS.PORT,
     label: /Record port Source/i,
-    expected: "cam-port",
-    command: "COVP",
+    expectedCamera: "cam-1",
   },
   {
-    station: "S",
-    override: "stbd",
+    station: STATIONS.STARBOARD,
     label: /Record stbd Source/i,
-    expected: "cam-stbd",
-    command: "COVS",
+    expectedCamera: "cam-2",
   },
-])(
-  "emits REC payload with observerSideOverride %s",
-  async ({ station, override, label, expected, command }) => {
-    const user = userEvent.setup();
-    const h = createSocketIoHarness((h, expectEmit) => {
-      h.gotCmd = expectEmit(NEW_CAMERA_COMMAND_EVENT);
-    });
+] as const;
+
+test.each(MIRROR_STATIONS)(
+  "delegates record command on pilot station with observer override ($station)",
+  ({ station, label, expectedCamera }) => {
+    const client = createFakeImagingClient({ enforcePinning: true });
 
     const store = makeCameraControlsStore({
-      ownStationId: "PL",
+      ownStationId: STATIONS.PILOT,
       camHeartbeats: {
-        P: { camera: "cam-port" },
-        S: { camera: "cam-stbd" },
-      },
+        [STATIONS.PORT]: { camera: "cam-1" },
+        [STATIONS.STARBOARD]: { camera: "cam-2" },
+      } as any,
     });
 
-    const { getByText } = renderWithProviders(
+    const { getByRole } = renderWithProviders(
       <ObservedCameraProvider station={station}>
         <PilotRecordButton />
       </ObservedCameraProvider>,
-      { store },
+      { store, client },
     );
 
-    await h.connected;
-    await user.click(getByText(label));
+    const pilotStation = client.station(STATIONS.PILOT);
+    const mirroredStation = client.station(station);
+    expect(pilotStation.pinCount).toBe(1);
+    expect(mirroredStation.pinCount).toBe(1);
 
-    const { namespace, args } = await h.gotCmd;
-    expect(namespace).toBe(`/${WS_SERVER_NAMESPACE_PILOT}`);
-    expect(args[0]).toEqual({
-      eventId: expect.any(String),
-      timestamp: expect.any(String),
-      camera: null,
-      command: command,
-      observerSideOverride: override,
-      action: {
-        name: ACTIONS.recordSource,
-        value: expected,
-      },
+    fireEvent.click(getByRole("button", { name: label }));
+
+    expect(pilotStation.commands).toEqual([
+      expect.objectContaining({
+        stationId: STATIONS.PILOT,
+        method: "record",
+        value: expectedCamera,
+        options: { as: station },
+      }),
+    ]);
+    expect(mirroredStation.commands).toEqual([]);
+  },
+);
+
+test.each(MIRROR_STATIONS)(
+  "disables button when mirrored station has not reported a camera ($station)",
+  ({ station, label }) => {
+    const client = createFakeImagingClient({ enforcePinning: true });
+    const store = makeCameraControlsStore({
+      ownStationId: STATIONS.PILOT,
+      camHeartbeats: {},
     });
+
+    const { getByRole } = renderWithProviders(
+      <ObservedCameraProvider station={station}>
+        <PilotRecordButton />
+      </ObservedCameraProvider>,
+      { store, client },
+    );
+
+    const btn = getByRole("button", { name: label }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(client.commands).toEqual([]);
   },
 );
