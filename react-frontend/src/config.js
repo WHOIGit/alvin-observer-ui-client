@@ -3,9 +3,6 @@
 const envSettings = window;
 // One entry per backend API version. Each entry is { server, path }.
 export const WS_ENDPOINTS = envSettings.WS_ENDPOINTS;
-export const WS_SERVER_NAMESPACE_PORT = "port";
-export const WS_SERVER_NAMESPACE_STARBOARD = "stbd";
-export const WS_SERVER_NAMESPACE_PILOT = "pilot";
 // sealog url for iframe
 export const SEALOG_URL = envSettings.SEALOG_URL;
 // Web socket event names
