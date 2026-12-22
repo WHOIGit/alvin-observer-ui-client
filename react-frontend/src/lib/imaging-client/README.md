@@ -485,13 +485,16 @@ callback is kept in a ref, so a new callback identity on each render does
 
 ## Testing
 
-Library behavior is tested in isolation (no React/Redux) in
-`client.test.ts`, against a mock Socket.IO server at the WebSocket layer.
-Component tests use the same harness via the helpers in
-`tests/imaging-test-utils.ts` (`emitTo`, `stationConnected`,
-`makeCameraControlsStore`). For deterministic payloads, inject `uuid` and
-`now` through `createImagingClient`'s options — the eventId and timestamp of
-every outgoing command come from them.
+Wire and REST protocol behavior is tested in isolation (no React or Redux) in
+`client.test.ts` against the mock Socket.IO server in
+`tests/socket.io-harness.ts` (`emitTo`, `stationConnected`). For deterministic
+payloads, inject `uuid` and `now` through `createImagingClient`'s options —
+the `eventId` and `timestamp` of every outgoing command come from them.
+
+Application component and listener tests stay decoupled from wire details by
+injecting `createFakeImagingClient()` (`tests/fake-imaging-client.ts`) through
+`ImagingClientProvider` (`renderWithProviders(ui, { store, client })`), using
+`makeCameraControlsStore` from `tests/imaging-test-utils.ts` for Redux state.
 
 ## Internals
 

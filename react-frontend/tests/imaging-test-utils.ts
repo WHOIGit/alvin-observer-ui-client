@@ -1,5 +1,6 @@
-// Shared helpers for tests that exercise the imaging-client library through
-// the MSW wire harness (see socket.io-harness.ts).
+// Shared test utilities: Socket.IO wire-harness helpers (`emitTo`,
+// `stationConnected`) for `src/lib/imaging-client/client.test.ts`, plus the
+// Redux `makeCameraControlsStore` factory shared across UI tests.
 
 import { configureStore } from "@reduxjs/toolkit";
 import cameraControlsReducer from "../src/features/camera-controls/cameraControlsSlice.js";

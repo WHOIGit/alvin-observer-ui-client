@@ -1,14 +1,12 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test } from "vitest";
 import React from "react";
-import { cleanup } from "@testing-library/react";
+import { act, cleanup } from "@testing-library/react";
 import { configureStore } from "@reduxjs/toolkit";
 import systemMessagesReducer, {
   selectSystemMessages,
 } from "../system-messages/systemMessagesSlice";
-import { createSocketIoHarness } from "../../../tests/socket.io-harness";
-import { emitTo } from "../../../tests/imaging-test-utils";
+import { createFakeImagingClient } from "../../../tests/fake-imaging-client";
 import { renderWithProviders } from "../../../tests/renderWithProviders";
-import { getSharedImagingClient } from "../../lib/imaging-client";
 import SystemMessageListener from "./SystemMessageListener.jsx";
 
 function makeStore() {
@@ -19,30 +17,43 @@ function makeStore() {
 
 afterEach(() => {
   cleanup();
-  getSharedImagingClient().close();
 });
 
-test("stores system messages arriving on the v1.5 channel", async () => {
-  const h = createSocketIoHarness();
+test("stores incoming system messages and unsubscribes on unmount", () => {
+  const client = createFakeImagingClient();
   const store = makeStore();
-  renderWithProviders(<SystemMessageListener />, { store });
+  const { unmount } = renderWithProviders(<SystemMessageListener />, {
+    store,
+    client,
+  });
 
-  await h.connected;
-  // Give the /system namespace handshake a beat to complete.
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(client.systemPinCount).toBe(1);
 
-  emitTo(h, "/system", "SystemMessage", {
+  act(() => {
+    client.emitSystemMessage({
+      message: "Recorder unreachable",
+      level: "CRITICAL",
+      source: "device",
+      sticky: true,
+    });
+  });
+
+  expect(selectSystemMessages(store.getState())).toHaveLength(1);
+  expect(selectSystemMessages(store.getState())[0]).toMatchObject({
     message: "Recorder unreachable",
     level: "CRITICAL",
     source: "device",
     sticky: true,
   });
 
-  await vi.waitFor(() =>
-    expect(selectSystemMessages(store.getState())).toHaveLength(1)
-  );
-  expect(selectSystemMessages(store.getState())[0]).toMatchObject({
-    message: "Recorder unreachable",
-    level: "CRITICAL",
+  unmount();
+  expect(client.systemPinCount).toBe(0);
+
+  act(() => {
+    client.emitSystemMessage({
+      message: "Ignored after unmount",
+      level: "WARN",
+    });
   });
+  expect(selectSystemMessages(store.getState())).toHaveLength(1);
 });
