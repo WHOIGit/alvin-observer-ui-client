@@ -8,7 +8,7 @@ import {
   useObservedStation,
   useOwnStation,
 } from "./ObservedCameraProvider";
-import { getStationInfo } from "../../lib/imaging-client";
+import { STATIONS } from "../../lib/imaging-client";
 
 const useStyles = makeStyles((theme) => ({
   buttonWrapper: {
@@ -25,6 +25,11 @@ const useStyles = makeStyles((theme) => ({
   },
 }));
 
+const STATION_NAMES = {
+  [STATIONS.PORT]: "port",
+  [STATIONS.STARBOARD]: "stbd",
+};
+
 // Rendered under a mirror station's provider: the observed station names the
 // recording target, but the command itself is delegated on the pilot's own
 // station, as the wire protocol requires.
@@ -35,7 +40,7 @@ export default function PilotRecordButton() {
   const ownStation = useOwnStation();
   const [loading, setLoading] = useState(false);
 
-  const stationName = getStationInfo(station.id).namespace;
+  const stationName = STATION_NAMES[station.id] ?? station.id;
 
   const handleRecordAction = () => {
     setLoading(true);

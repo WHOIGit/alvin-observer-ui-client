@@ -19,9 +19,6 @@ export const HEALTH_SNAPSHOT_EVENT = "HealthSnapshot";
 export const MOCK_HEALTH =
   import.meta.env.DEV && envSettings.MOCK_HEALTH === true;
 
-// Web socket event names
-export const NEW_CAMERA_COMMAND_EVENT = "newCameraCommand";
-
 export const VIDEO_STREAM_CONFIG = {
   server: envSettings.VIDEO_STREAM_SERVER,
   protocol: envSettings.VIDEO_STREAM_PROTOCOL,
