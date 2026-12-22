@@ -1,8 +1,8 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { isEqual } from "lodash";
 import { useCamHeartbeat } from "../../hooks/useImagingClient";
-import { getStationInfo } from "../../lib/imaging-client";
+import { normalizeStationId } from "../../lib/imaging-client";
 import {
   selectOwnStationId,
   storeCamHeartbeat,
@@ -14,15 +14,19 @@ import {
 export default function CamHeartbeatListener({ station = null }) {
   const dispatch = useDispatch();
   const ownStationId = useSelector(selectOwnStationId);
-  const stationId = getStationInfo(station || ownStationId).stationId;
+  const stationId = normalizeStationId(station || ownStationId);
 
   // The store ignores eventId/timestamp churn, so skip the dispatch entirely
   // when nothing else changed — a no-op dispatch still re-runs every
   // subscribed selector at heartbeat rate.
   const lastHeartbeatRef = useRef(null);
+  useEffect(() => {
+    lastHeartbeatRef.current = null;
+  }, [stationId]);
 
   const handleMessage = useCallback(
     (heartbeat) => {
+      if (!stationId) return;
       const { eventId, timestamp, ...comparable } = heartbeat;
       if (isEqual(lastHeartbeatRef.current, comparable)) return;
       lastHeartbeatRef.current = comparable;
