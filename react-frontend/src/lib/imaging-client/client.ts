@@ -773,6 +773,11 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
           // resolve it against the camera list, falling back to the camera
           // being recorded when the name is unknown (e.g. before the list
           // arrives after a reconnect).
+          //
+          // Deviation from ICS: suboptica reports the recorder source by
+          // camera ID rather than display name, so against suboptica this
+          // lookup misses and falls back to the camera being recorded. That
+          // is harmless, since suboptica only checks that oldCamera is set.
           const previous = latestCameraList.find(
             (entry) => entry.cam_name === latestRecorderSource
           );
