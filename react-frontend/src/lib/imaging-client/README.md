@@ -236,7 +236,7 @@ Channel payloads are **normalized** at the library boundary; the raw wire encodi
 | `"y"` / `"n"` flags | booleans under predicate names (`hasPanTilt`, `isControllable`) |
 | `"true"` / `"false"` strings | booleans (`isRecording`, `isPortRecording`, `isStbdRecording`, `isProcessingComplete`) |
 | Station owners (`"pilot"` / `"port"` / `"stbd"` / `"none"`) | `StationId \| null` (`"PL"` / `"P"` / `"S"` / `null`) |
-| Null sentinels (`'NULL_PORT_ISO'`, `'null'`, ...) | `null` |
+| Null sentinels (`'NULL_PORT_ISO'`, `'null'`, `'none'`, ...) | `null` |
 | Driver-fault strings | `null`, with the fault reported via `faults` / `hasFault` |
 
 `faults` reports which settings fields carried a driver-fault value (e.g. a driver socket timeout) — as opposed to a merely absent setting, which is just `null` with `faults.<field>: false`. `hasFault` is their aggregate: true when any field faulted. Consumers should gate each control on its own field's fault, not the aggregate.
@@ -282,7 +282,7 @@ interface RecorderHeartbeatObserver {
   command: "SRVP" | "SRVS";
   camera: string;               // recorder source, by camera display name
   isRecording: boolean;
-  filename: string | "none";
+  filename: string | null;
 }
 
 interface RecorderHeartbeatPilot {
@@ -294,7 +294,7 @@ interface RecorderHeartbeatPilot {
   isPortRecording: boolean;
   isStbdRecording: boolean;
   isProcessingComplete: boolean;
-  filename: "none";
+  filename: null;
 }
 ```
 

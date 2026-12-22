@@ -419,7 +419,7 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
         if ("isRecording" in heartbeat) {
           latestRecorderSource = heartbeat.camera ?? null;
           latestActiveRecording =
-            heartbeat.isRecording && heartbeat.filename !== "none"
+            heartbeat.isRecording && heartbeat.filename !== null
               ? { camera: heartbeat.camera, filename: heartbeat.filename }
               : null;
         }
@@ -833,7 +833,7 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
           // The pilot-shaped heartbeat carries no per-clip filename.
           if (!("isRecording" in heartbeat)) return;
 
-          if (!heartbeat.isRecording || heartbeat.filename === "none") {
+          if (!heartbeat.isRecording || !heartbeat.filename) {
             lastActive = null;
             return;
           }
