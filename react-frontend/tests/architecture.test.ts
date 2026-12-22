@@ -11,6 +11,7 @@ import path from "node:path";
 
 // Vitest runs with the package root as its working directory.
 const SRC_DIR = path.resolve(process.cwd(), "src");
+const TESTS_DIR = path.resolve(process.cwd(), "tests");
 const LIB_DIR = path.join(SRC_DIR, "lib", "imaging-client");
 
 const SOURCE_EXTENSIONS = new Set([".js", ".jsx", ".ts", ".tsx"]);
@@ -28,23 +29,33 @@ function walk(dir: string): string[] {
   return files;
 }
 
+const isTestFile = (file: string) => /\.test\.[^.]+$/.test(file);
 const appFiles = walk(SRC_DIR).filter((file) => !file.startsWith(LIB_DIR));
+const nonTestAppFiles = appFiles.filter((file) => !isTestFile(file));
+const appTestFiles = appFiles.filter(isTestFile);
+const testSupportFiles = walk(TESTS_DIR).filter(
+  (file) => path.basename(file) !== "architecture.test.ts"
+);
 
-function offenders(pattern: RegExp): string[] {
-  return appFiles
+function offenders(
+  pattern: RegExp,
+  files: string[] = appFiles,
+  baseDir: string = SRC_DIR
+): string[] {
+  return files
     .filter((file) => pattern.test(fs.readFileSync(file, "utf8")))
-    .map((file) => path.relative(SRC_DIR, file));
+    .map((file) => path.relative(baseDir, file));
 }
 
 test("only the imaging-client library imports socket.io-client", () => {
   expect(offenders(/from\s+["']socket\.io-client["']/)).toEqual([]);
 });
 
-test("app code imports only the library's public entry point", () => {
+test("app and test helpers import only the library's public entry point", () => {
   // Deep imports like lib/imaging-client/protocol bypass the public API.
-  expect(offenders(/from\s+["'][^"']*lib\/imaging-client\/[^"']+["']/)).toEqual(
-    []
-  );
+  const deepImport = /from\s+["'][^"']*lib\/imaging-client\/[^"']+["']/;
+  expect(offenders(deepImport, appFiles, SRC_DIR)).toEqual([]);
+  expect(offenders(deepImport, testSupportFiles, TESTS_DIR)).toEqual([]);
 });
 
 // WebRTC video streaming is deliberately application-side: it talks to the
@@ -57,4 +68,22 @@ test("raw network primitives stay inside the library", () => {
     /\bfetch\s*\(|new\s+WebSocket\s*\(|new\s+RTCPeerConnection\s*\(/
   ).filter((file) => !NETWORK_PRIMITIVE_ALLOWLIST.has(file));
   expect(found).toEqual([]);
+});
+
+const SHARED_CLIENT_ALLOWLIST = new Set(["hooks/useImagingClient.js"]);
+
+test("only useImagingClient references getSharedImagingClient in app code", () => {
+  const found = offenders(/\bgetSharedImagingClient\b/, nonTestAppFiles).filter(
+    (file) => !SHARED_CLIENT_ALLOWLIST.has(file)
+  );
+  expect(found).toEqual([]);
+});
+
+test("app tests exercise the imaging-client contract, not the wire", () => {
+  expect(
+    offenders(
+      /socket\.io-harness|ws-interceptor|socket-user-scenarios|\bNEW_CAMERA_COMMAND_EVENT\b|\bWS_SERVER_NAMESPACE_|\bgetSharedImagingClient\b|\bcreateImagingClient\b|\bemitTo\b|\bstationConnected\b/,
+      appTestFiles
+    )
+  ).toEqual([]);
 });

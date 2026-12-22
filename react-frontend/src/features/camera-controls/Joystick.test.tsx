@@ -1,13 +1,11 @@
 import { afterEach, expect, test, vi } from "vitest";
 import React from "react";
-import { cleanup, render } from "@testing-library/react";
-import { Provider } from "react-redux";
-import { createSocketIoHarness } from "../../../tests/socket.io-harness";
+import { act, cleanup } from "@testing-library/react";
+import { createMockImagingClient } from "../../../tests/mock-imaging-client";
 import { makeCameraControlsStore } from "../../../tests/imaging-test-utils";
-import { NEW_CAMERA_COMMAND_EVENT } from "../../config.js";
-import { ACTIONS, getSharedImagingClient, STATIONS } from "../../lib/imaging-client";
+import { renderWithProviders } from "../../../tests/renderWithProviders";
+import { STATIONS } from "../../lib/imaging-client";
 import { ObservedCameraProvider } from "./ObservedCameraProvider";
-import { storeCamHeartbeat } from "./cameraControlsSlice.js";
 
 let latestNippleProps: any = null;
 const mockDestroy = vi.fn();
@@ -27,79 +25,58 @@ import Joystick from "./Joystick.jsx";
 afterEach(() => {
   latestNippleProps = null;
   mockDestroy.mockClear();
+  vi.clearAllTimers();
   cleanup();
-  getSharedImagingClient().close();
+  vi.useRealTimers();
 });
 
-test("stops an active pan/tilt gesture when unmounted", async () => {
-  let expectEmitFn!: (event: string) => Promise<any>;
-  const h = createSocketIoHarness((_h, expectEmit) => {
-    expectEmitFn = expectEmit;
-  });
-
+function setup() {
+  vi.useFakeTimers();
+  const client = createMockImagingClient();
   const store = makeCameraControlsStore({
     ownStationId: STATIONS.PORT,
     activeCamera: { camera: "cam-1", cam_name: "Cam 1" } as any,
+    camHeartbeats: { [STATIONS.PORT]: { camera: "cam-1", hasPanTilt: true } },
   });
-  store.dispatch(
-    storeCamHeartbeat({
-      stationId: STATIONS.PORT,
-      heartbeat: { camera: "cam-1", hasPanTilt: true },
-    } as any),
+  const view = renderWithProviders(
+    <ObservedCameraProvider>
+      <Joystick />
+    </ObservedCameraProvider>,
+    { store, client },
+  );
+  act(() => vi.advanceTimersByTime(100));
+  return { cam: client.station(STATIONS.PORT).camera("cam-1"), view };
+}
+
+test("drives pan/tilt and synthesizes stop on mid-gesture unmount", () => {
+  const { cam, view } = setup();
+  expect(view.getByTestId("mock-nipple")).toBeTruthy();
+
+  latestNippleProps.onStart({ type: "start" }, { position: { x: 500, y: 400 } });
+  expect(cam.startPanTilt).toHaveBeenCalledWith(
+    expect.objectContaining({ actionType: "start", position: { x: 500, y: 400 } }),
   );
 
-  const view = render(
-    <Provider store={store}>
-      <ObservedCameraProvider>
-        <Joystick />
-      </ObservedCameraProvider>
-    </Provider>,
+  const move = { position: { x: 560, y: 380 }, distance: 63.2 };
+  latestNippleProps.onMove({ type: "move" }, move);
+  expect(cam.lastPanTiltDrive?.update).toHaveBeenCalledWith(
+    expect.objectContaining({ actionType: "move", ...move }),
   );
 
-  await h.connected;
-  await view.findByTestId("mock-nipple");
+  view.unmount();
+  expect(cam.lastPanTiltDrive?.end).toHaveBeenCalledOnce();
+  expect(cam.lastPanTiltDrive?.end).toHaveBeenCalledWith();
+  expect(mockDestroy).toHaveBeenCalledOnce();
+});
 
-  const firstEmit = expectEmitFn(NEW_CAMERA_COMMAND_EVENT);
-  const secondEmit = expectEmitFn(NEW_CAMERA_COMMAND_EVENT);
+test("passes end move to end(move) on normal gesture end", () => {
+  const { cam, view } = setup();
+  latestNippleProps.onStart({ type: "start" }, { position: { x: 500, y: 400 } });
+  latestNippleProps.onEnd({ type: "end" }, { position: { x: 500, y: 400 } });
 
-  vi.useFakeTimers();
-  try {
-    latestNippleProps.onStart(
-      { type: "start" },
-      { position: { x: 500, y: 400 } },
-    );
-    latestNippleProps.onMove(
-      { type: "move" },
-      {
-        position: { x: 560, y: 380 },
-        distance: 63.2,
-        angle: { radian: 0.32, degree: 18.4 },
-        direction: { x: "right", y: "up", angle: "right" },
-      },
-    );
-
-    view.unmount();
-
-    const startMsg = await firstEmit;
-    expect(startMsg.args[0].action).toMatchObject({
-      name: ACTIONS.panTilt,
-      value: { actionType: "start", position: { x: 500, y: 400 } },
-    });
-
-    const endMsg = await secondEmit;
-    expect(endMsg.args[0].action).toMatchObject({
-      name: ACTIONS.panTilt,
-      value: { actionType: "end", position: { x: 560, y: 380 } },
-    });
-    expect(mockDestroy).toHaveBeenCalledTimes(1);
-
-    let extraSent = false;
-    expectEmitFn(NEW_CAMERA_COMMAND_EVENT).then(() => {
-      extraSent = true;
-    });
-    await vi.advanceTimersByTimeAsync(500);
-    expect(extraSent).toBe(false);
-  } finally {
-    vi.useRealTimers();
-  }
+  expect(cam.lastPanTiltDrive?.end).toHaveBeenCalledWith(
+    expect.objectContaining({ actionType: "end", position: { x: 500, y: 400 } }),
+  );
+  view.unmount();
+  expect(cam.lastPanTiltDrive?.end).toHaveBeenCalledOnce();
 });

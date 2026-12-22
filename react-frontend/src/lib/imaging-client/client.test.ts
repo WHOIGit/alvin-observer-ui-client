@@ -5,8 +5,7 @@
 
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createSocketIoHarness } from "../../../tests/socket.io-harness";
-import { SOCKET_USER_SCENARIOS } from "../../../tests/socket-user-scenarios";
-import { emitTo, stationConnected } from "../../../tests/imaging-test-utils";
+import type { SocketIoHarness } from "../../../tests/socket.io-harness";
 import { getInterceptor } from "../../../tests/ws-interceptor";
 import {
   COMMAND_KINDS,
@@ -19,7 +18,12 @@ import {
   ZOOM_CONTROLS,
   createImagingClient,
 } from "./index";
-import type { ImagingClient, SentCommand, Station, StationId } from "./index";
+import type {
+  ImagingClient,
+  SentCommand,
+  Station,
+  StationId,
+} from "./index";
 import {
   ACTIONS,
   EVENTS,
@@ -34,6 +38,54 @@ import {
   buildCameraCommand,
   normalizeStationId,
 } from "./protocol";
+
+const SOCKET_USER_SCENARIOS: Array<{
+  name: string;
+  stationId: StationId;
+  namespace: string;
+  cameraCommand: string;
+}> = [
+  {
+    name: "port observer",
+    stationId: STATIONS.PORT,
+    namespace: NAMESPACE_PORT,
+    cameraCommand: "COVP",
+  },
+  {
+    name: "starboard observer",
+    stationId: STATIONS.STARBOARD,
+    namespace: NAMESPACE_STARBOARD,
+    cameraCommand: "COVS",
+  },
+  {
+    name: "pilot",
+    stationId: STATIONS.PILOT,
+    namespace: NAMESPACE_PILOT,
+    cameraCommand: "COPL",
+  },
+];
+
+function emitTo(
+  h: SocketIoHarness,
+  namespace: string,
+  event: string,
+  ...args: any[]
+) {
+  h.emit({ event, namespace } as any, ...args);
+}
+
+function stationConnected(station: Station): Promise<void> {
+  return new Promise((resolve) => {
+    const unsubscribe = station.onConnectionStatus(({ status }) => {
+      if (status === "connected") {
+        queueMicrotask(() => {
+          unsubscribe();
+          resolve();
+        });
+      }
+    });
+  });
+}
 
 // Sockets that outlive their test keep the shared Engine.IO transport open,
 // so the next test's harness would never observe a fresh connection. Tear

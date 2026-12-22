@@ -1,58 +1,41 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import React from "react";
 import { act, cleanup } from "@testing-library/react";
 import { configureStore } from "@reduxjs/toolkit";
-
 import cameraControlsReducer from "../camera-controls/cameraControlsSlice";
 import systemMessagesReducer, {
   selectSystemMessages,
 } from "../system-messages/systemMessagesSlice";
+import { createMockImagingClient } from "../../../tests/mock-imaging-client";
 import { renderWithProviders } from "../../../tests/renderWithProviders";
+import { STATIONS } from "../../lib/imaging-client";
+import ConnectionStatusListener from "./ConnectionStatusListener.jsx";
 
-// Capture the listener's channel callback so tests can drive connection
-// status transitions directly.
-let statusCallback: (event: { status: string }) => void;
+afterEach(cleanup);
 
-vi.mock("../../hooks/useImagingClient", () => ({
-  useConnectionStatus: (_side: unknown, callback: (event: { status: string }) => void) => {
-    statusCallback = callback;
-  },
-}));
-
-let ConnectionStatusListener: React.ComponentType<{ namespaceOverride?: string }>;
-
-beforeEach(async () => {
-  // Import after the mock is registered.
-  ConnectionStatusListener = (
-    await import("./ConnectionStatusListener")
-  ).default;
-});
-
-afterEach(() => {
-  cleanup();
-  vi.clearAllMocks();
-});
-
-function makeStore() {
-  return configureStore({
+function setup() {
+  const client = createMockImagingClient();
+  const store = configureStore({
     reducer: {
       cameraControls: cameraControlsReducer,
       systemMessages: systemMessagesReducer,
     },
   });
+  renderWithProviders(<ConnectionStatusListener station={STATIONS.STARBOARD} />, {
+    store,
+    client,
+  });
+  const emitStatus = (status: "connected" | "disconnected" | "error") =>
+    act(() => client.station(STATIONS.STARBOARD).emit.connectionStatus({ status }));
+  return { store, client, emitStatus };
 }
 
 describe("ConnectionStatusListener", () => {
   test("posts a CRITICAL alert when the connection drops", () => {
-    const store = makeStore();
-    renderWithProviders(
-      <ConnectionStatusListener station="S" />,
-      { store }
-    );
-
+    const { store, emitStatus } = setup();
     expect(selectSystemMessages(store.getState())).toHaveLength(0);
 
-    act(() => statusCallback({ status: "disconnected" }));
+    emitStatus("disconnected");
 
     const messages = selectSystemMessages(store.getState());
     expect(messages).toHaveLength(1);
@@ -65,49 +48,35 @@ describe("ConnectionStatusListener", () => {
   });
 
   test("does not duplicate the alert while the outage continues", () => {
-    const store = makeStore();
-    renderWithProviders(
-      <ConnectionStatusListener station="S" />,
-      { store }
-    );
+    const { store, client } = setup();
+    const station = client.station(STATIONS.STARBOARD);
 
     act(() => {
-      statusCallback({ status: "error" });
-      statusCallback({ status: "error" });
-      statusCallback({ status: "disconnected" });
+      station.emit.connectionStatus({ status: "error" });
+      station.emit.connectionStatus({ status: "error" });
+      station.emit.connectionStatus({ status: "disconnected" });
     });
 
     expect(
-      selectSystemMessages(store.getState()).filter(
-        (m) => m.level === "CRITICAL"
-      )
+      selectSystemMessages(store.getState()).filter((m) => m.level === "CRITICAL")
     ).toHaveLength(1);
   });
 
   test("clears the alert and posts a recovery notice on reconnect", () => {
-    const store = makeStore();
-    renderWithProviders(
-      <ConnectionStatusListener station="S" />,
-      { store }
-    );
+    const { store, emitStatus } = setup();
 
-    act(() => statusCallback({ status: "disconnected" }));
-    act(() => statusCallback({ status: "connected" }));
+    emitStatus("disconnected");
+    emitStatus("connected");
 
     const messages = selectSystemMessages(store.getState());
-    // The loss alert is dismissed; an INFO recovery notice remains.
     expect(messages.filter((m) => m.level === "CRITICAL")).toHaveLength(0);
     expect(messages.filter((m) => m.level === "INFO")).toHaveLength(1);
   });
 
   test("stays silent on a clean first connect", () => {
-    const store = makeStore();
-    renderWithProviders(
-      <ConnectionStatusListener station="S" />,
-      { store }
-    );
+    const { store, emitStatus } = setup();
 
-    act(() => statusCallback({ status: "connected" }));
+    emitStatus("connected");
 
     expect(selectSystemMessages(store.getState())).toHaveLength(0);
   });
