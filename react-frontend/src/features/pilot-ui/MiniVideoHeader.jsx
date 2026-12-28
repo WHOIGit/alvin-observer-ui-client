@@ -67,14 +67,15 @@ export default function MiniVideoHeader({ videoType }) {
   // Derived directly from the latest messages; no state mirroring.
   let cameraName = null;
   let isRecording = false;
-  if (allCameras.length) {
-    if (isRecHeader && lastMessage) {
-      cameraName = lastMessage.camera;
-      isRecording = lastMessage.isRecording;
-    } else if (!isRecHeader && stationHeartbeat) {
-      const camera = getCameraConfigFromId(stationHeartbeat.camera, allCameras);
-      if (camera) cameraName = camera.cam_name;
-    }
+  if (isRecHeader && lastMessage) {
+    // Legacy ICS reported the recorder source by display name (cam_name);
+    // changed to camera ID in suboptica commit ecf35f4.
+    const camera = getCameraConfigFromId(lastMessage.camera, allCameras);
+    cameraName = camera?.cam_name ?? lastMessage.camera;
+    isRecording = lastMessage.isRecording;
+  } else if (allCameras.length && !isRecHeader && stationHeartbeat) {
+    const camera = getCameraConfigFromId(stationHeartbeat.camera, allCameras);
+    if (camera) cameraName = camera.cam_name;
   }
 
   const cardHeaderStyle = clsx({
