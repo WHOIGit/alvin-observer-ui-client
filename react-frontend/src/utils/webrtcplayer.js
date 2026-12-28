@@ -1,3 +1,7 @@
+import { H } from "highlight.run";
+import { SpanStatusCode } from "@opentelemetry/api";
+import { getObservabilityAttributes } from "../lib/imaging-client";
+
 // Possible values passed to the optional `onStatusChange` callback.
 export const PLAYER_STATUS = {
   CONNECTING: "connecting",
@@ -11,6 +15,7 @@ const RECONNECT_MAX_MS = 10000;
 // Wall-clock minus performance.now() drift (ms) while hidden that indicates
 // the OS suspended the monotonic uptime clock for hardware sleep.
 const DEEP_SLEEP_DRIFT_MS = 1000;
+const ERROR_THROTTLE_MS = 10_000;
 
 // Media-progress watchdog. The peer connection can stay "connected" at the
 // ICE/transport level while zero frames actually decode (a frozen picture),
@@ -44,6 +49,10 @@ export default class WebRtcPlayer {
   reconnectTimer = null;
   reconnectAttempts = 0;
   hiddenClock = null;
+  outageSpan = null;
+  outageStartedAt = 0;
+  lastNegotiateErrorAt = -Infinity;
+  lastPeerErrorAt = -Infinity;
 
   // Media-progress watchdog state.
   statsTimer = null;
@@ -64,6 +73,7 @@ export default class WebRtcPlayer {
     this.mediastream = new MediaStream();
 
     window.addEventListener("pageshow", this.handlePageShow);
+    window.addEventListener("pagehide", this.handlePageHide, true);
     document.addEventListener("visibilitychange", this.handleVisibilityChange);
 
     this.play();
@@ -84,7 +94,21 @@ export default class WebRtcPlayer {
   handlePageShow = (event) => {
     this.hiddenClock = null;
     if (!this.closed && event.persisted) {
-      this.reconnectNow();
+      this.reconnectNow("bfcache_restored");
+    }
+  };
+
+  // End in-flight outage spans in capture phase before OTel's pagehide flush.
+  handlePageHide = (event) => {
+    if (!event.persisted && this.outageSpan) {
+      const now = Date.now();
+      this.outageSpan.setAttributes({
+        "outage.duration_ms": now - this.outageStartedAt,
+        "webrtc.abandoned_reason": "pagehide",
+      });
+      this.outageSpan.setStatus({ code: SpanStatusCode.ERROR, message: "pagehide" });
+      this.outageSpan.end(now);
+      this.outageSpan = null;
     }
   };
 
@@ -107,7 +131,7 @@ export default class WebRtcPlayer {
         nowWall - this.hiddenClock.wall - (nowPerf - this.hiddenClock.perf);
       this.hiddenClock = null;
       if (drift > DEEP_SLEEP_DRIFT_MS) {
-        this.reconnectNow();
+        this.reconnectNow("deep_sleep_wake");
       }
     }
   };
@@ -116,14 +140,41 @@ export default class WebRtcPlayer {
     if (!this.webrtc) return;
     const state = this.webrtc.connectionState;
     if (state === "connected") {
+      if (this.outageSpan) {
+        const now = Date.now();
+        const durationMs = now - this.outageStartedAt;
+        this.outageSpan.setAttributes({
+          "outage.duration_ms": durationMs,
+          "webrtc.reconnect_attempts": this.reconnectAttempts,
+        });
+        this.outageSpan.setStatus({ code: SpanStatusCode.OK });
+        this.outageSpan.end(now);
+        this.outageSpan = null;
+        H.track("webrtc.reconnected", {
+          stream: this.stream,
+          channel: this.channel,
+          duration_ms: durationMs,
+          reconnect_attempts: this.reconnectAttempts,
+          ...getObservabilityAttributes(),
+        });
+      }
       this.reconnectAttempts = 0;
+      this.lastNegotiateErrorAt = -Infinity;
+      this.lastPeerErrorAt = -Infinity;
       this.setStatus(PLAYER_STATUS.CONNECTED);
     } else if (
       state === "failed" ||
       state === "disconnected" ||
       state === "closed"
     ) {
-      this.scheduleReconnect();
+      this.scheduleReconnect("peer_disconnected");
+      if (state === "failed") {
+        this.reportPeerError(
+          new Error(`RTCPeerConnection failed (${this.stream})`),
+          "WebRTC peer connection failed",
+          { connectionState: state }
+        );
+      }
     }
   };
 
@@ -131,9 +182,42 @@ export default class WebRtcPlayer {
     if (!this.webrtc) return;
     const state = this.webrtc.iceConnectionState;
     if (state === "failed" || state === "disconnected") {
-      this.scheduleReconnect();
+      this.scheduleReconnect("ice_failed");
+      if (state === "failed") {
+        this.reportPeerError(
+          new Error(`RTCPeerConnection ICE failed (${this.stream})`),
+          "WebRTC peer connection failed",
+          { iceConnectionState: state }
+        );
+      }
     }
   };
+
+  handleIceCandidateError = (event) => {
+    const code = event?.errorCode;
+    const text = event?.errorText || "ICE candidate error";
+    this.reportPeerError(
+      new Error(`${text}${code != null ? ` (${code})` : ""}`),
+      "WebRTC ICE candidate error",
+      {
+        ...(code != null ? { errorCode: String(code) } : {}),
+        ...(event?.url ? { url: String(event.url) } : {}),
+      }
+    );
+  };
+
+  reportPeerError(err, contextMessage, extra = {}) {
+    this.outageSpan?.recordException(err);
+    const now = Date.now();
+    if (now - this.lastPeerErrorAt >= ERROR_THROTTLE_MS) {
+      this.lastPeerErrorAt = now;
+      H.consumeError(err, contextMessage, {
+        ...getObservabilityAttributes(),
+        stream: String(this.stream ?? ""),
+        ...extra,
+      });
+    }
+  }
 
   // --- media-progress watchdog -------------------------------------------
 
@@ -203,14 +287,41 @@ export default class WebRtcPlayer {
         `webRTC - media stalled for ${this.stream} (connected but no frames), reconnecting`
       );
       this.stopStatsMonitor();
-      this.scheduleReconnect();
+      this.scheduleReconnect("media_watchdog_stalled");
     }
   }
 
   // -----------------------------------------------------------------------
 
-  scheduleReconnect() {
+  beginOutage(trigger) {
+    if (this.outageSpan) return;
+    this.outageStartedAt = Date.now();
+    H.startManualSpan(
+      "webrtc.outage",
+      {
+        startTime: this.outageStartedAt,
+        attributes: {
+          ...getObservabilityAttributes(),
+          "webrtc.stream": this.stream ?? "",
+          "webrtc.channel": this.channel ?? "",
+          "webrtc.drop_trigger": trigger,
+        },
+      },
+      (span) => {
+        this.outageSpan = span;
+      }
+    );
+    H.track("webrtc.disconnected", {
+      stream: this.stream,
+      channel: this.channel,
+      trigger,
+      ...getObservabilityAttributes(),
+    });
+  }
+
+  scheduleReconnect(trigger = "unknown") {
     if (this.closed) return;
+    this.beginOutage(trigger);
     if (this.reconnectTimer) return;
 
     this.stopStatsMonitor();
@@ -234,8 +345,9 @@ export default class WebRtcPlayer {
 
   // Tear down and renegotiate immediately, bypassing any pending backoff
   // timer (used when the page wakes or returns from BFCache).
-  reconnectNow() {
+  reconnectNow(trigger = "unknown") {
     if (this.closed) return;
+    this.beginOutage(trigger);
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -258,17 +370,26 @@ export default class WebRtcPlayer {
       });
     }
     if (!this.webrtc) return;
-    try {
-      this.webrtc.ontrack = null;
-      this.webrtc.onremovetrack = null;
-      this.webrtc.onnegotiationneeded = null;
-      this.webrtc.onconnectionstatechange = null;
-      this.webrtc.oniceconnectionstatechange = null;
-      this.webrtc.close();
-    } catch (error) {
-      console.error("webRTC - teardown error", this.stream, error);
-    }
+    const pc = this.webrtc;
     this.webrtc = null;
+    try {
+      pc.ontrack = null;
+      pc.onremovetrack = null;
+      pc.onnegotiationneeded = null;
+      pc.onconnectionstatechange = null;
+      pc.oniceconnectionstatechange = null;
+      pc.onicecandidateerror = null;
+      pc.close();
+      // pc.close() does not fire icegatheringstatechange; wake any in-flight
+      // waitForIceGatheringComplete(pc) so its webrtc.negotiate span can close.
+      pc.dispatchEvent(new Event("icegatheringstatechange"));
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error(String(error));
+      H.consumeError(err, "WebRTC teardown failed", {
+        ...getObservabilityAttributes(),
+        stream: String(this.stream ?? ""),
+      });
+    }
   }
 
   getStreamUrl() {
@@ -302,6 +423,7 @@ export default class WebRtcPlayer {
     this.webrtc.onremovetrack = this.removeTrack.bind(this);
     this.webrtc.onconnectionstatechange = this.handleConnectionStateChange;
     this.webrtc.oniceconnectionstatechange = this.handleIceConnectionStateChange;
+    this.webrtc.onicecandidateerror = this.handleIceCandidateError;
 
     this.webrtc.addTransceiver("video", {
       direction: "recvonly",
@@ -327,34 +449,71 @@ export default class WebRtcPlayer {
     });
   }
 
-  async handleNegotiationNeeded() {
+  handleNegotiationNeeded() {
     const pc = this.webrtc;
-    if (!pc || this.closed) return;
+    if (!pc || this.closed) return Promise.resolve();
 
-    try {
-      const offer = await pc.createOffer({
-        offerToReceiveAudio: false,
-        offerToReceiveVideo: true,
-      });
-      await pc.setLocalDescription(offer);
-      await this.waitForIceGatheringComplete(pc);
-      if (this.webrtc !== pc) return;
+    return H.startSpan(
+      "webrtc.negotiate",
+      {
+        attributes: {
+          ...getObservabilityAttributes(),
+          "webrtc.stream": this.stream ?? "",
+          "webrtc.channel": this.channel ?? "",
+          "webrtc.protocol": this.protocol ?? "",
+        },
+      },
+      async (span) => {
+        try {
+          const offer = await pc.createOffer({
+            offerToReceiveAudio: false,
+            offerToReceiveVideo: true,
+          });
+          await pc.setLocalDescription(offer);
+          await this.waitForIceGatheringComplete(pc);
+          if (this.webrtc !== pc) {
+            span.setAttribute("webrtc.negotiate_aborted", true);
+            return;
+          }
 
-      const response = await this.sendOffer(pc.localDescription.sdp);
-      if (this.webrtc !== pc) return;
-      await pc.setRemoteDescription(
-        new RTCSessionDescription({
-          type: "answer",
-          sdp: response,
-        })
-      );
-    } catch (error) {
-      if (this.closed || this.webrtc !== pc) return;
-      // A failed signalling exchange (e.g. the stream server is down) never
-      // produces an ICE state change, so reconnect must be driven from here.
-      console.error(`webRTC - negotiation failed for ${this.stream}: ${error}`);
-      this.scheduleReconnect();
-    }
+          const response = await this.sendOffer(pc.localDescription.sdp);
+          if (this.webrtc !== pc) {
+            span.setAttribute("webrtc.negotiate_aborted", true);
+            return;
+          }
+          await pc.setRemoteDescription(
+            new RTCSessionDescription({
+              type: "answer",
+              sdp: response,
+            })
+          );
+        } catch (error) {
+          if (
+            this.closed ||
+            this.webrtc !== pc ||
+            error?.name === "AbortError"
+          ) {
+            span.setAttribute("webrtc.negotiate_aborted", true);
+            return;
+          }
+          // A failed signalling exchange (e.g. the stream server is down) never
+          // produces an ICE state change, so reconnect must be driven from here.
+          const err = error instanceof Error ? error : new Error(String(error));
+          span.recordException(err);
+          span.setStatus({ code: SpanStatusCode.ERROR, message: err.message });
+          const now = Date.now();
+          if (now - this.lastNegotiateErrorAt >= ERROR_THROTTLE_MS) {
+            this.lastNegotiateErrorAt = now;
+            H.consumeError(err, "WebRTC negotiation failed", {
+              ...getObservabilityAttributes(),
+              stream: String(this.stream ?? ""),
+              protocol: String(this.protocol ?? ""),
+            });
+          }
+          this.scheduleReconnect("signaling_failed");
+        }
+      }
+    );
   }
 
   async sendOffer(sdp) {
@@ -433,10 +592,21 @@ export default class WebRtcPlayer {
   close() {
     this.closed = true;
     window.removeEventListener("pageshow", this.handlePageShow);
+    window.removeEventListener("pagehide", this.handlePageHide, true);
     document.removeEventListener(
       "visibilitychange",
       this.handleVisibilityChange
     );
+    if (this.outageSpan) {
+      const now = Date.now();
+      this.outageSpan.setAttributes({
+        "outage.duration_ms": now - this.outageStartedAt,
+        "webrtc.closed": true,
+      });
+      this.outageSpan.setStatus({ code: SpanStatusCode.ERROR, message: "closed" });
+      this.outageSpan.end(now);
+      this.outageSpan = null;
+    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

@@ -7,7 +7,9 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { H } from "highlight.run";
 // local imports
+import { getObservabilityAttributes } from "../../lib/imaging-client";
 import WebRtcPlayer from "../../utils/webrtcplayer";
 import { VIDEO_STREAM_CONFIG } from "../../config.js";
 
@@ -143,10 +145,27 @@ export function useVideoStream(videoRef, stream) {
       }
     };
 
+    const onError = () => {
+      const mediaErr = el.error;
+      const err = new Error(
+        mediaErr?.message ||
+          `HTMLVideoElement error (code ${mediaErr?.code ?? "unknown"})`
+      );
+      H.consumeError(err, "Video element error", {
+        ...getObservabilityAttributes(),
+        ...(el.id ? { videoId: el.id } : {}),
+        ...(mediaErr?.code != null
+          ? { mediaErrorCode: String(mediaErr.code) }
+          : {}),
+      });
+    };
+
     attachAndPlay();
     stream.addEventListener("addtrack", attachAndPlay);
+    el.addEventListener("error", onError);
     return () => {
       stream.removeEventListener("addtrack", attachAndPlay);
+      el.removeEventListener("error", onError);
     };
   }, [videoRef, stream]);
 }
