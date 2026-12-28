@@ -2,6 +2,7 @@ import React from "react";
 import { Container, Box } from "@mui/material";
 import makeStyles from '@mui/styles/makeStyles';
 
+import HighlightErrorBoundary from "./components/HighlightErrorBoundary";
 import ObserverUIContainer from "./features/observer-ui/ObserverUIContainer";
 import { SEALOG_URL } from "./config";
 
@@ -30,12 +31,14 @@ export default function AppObserver() {
   return (
     <Container maxWidth={false} disableGutters={true}>
       <Box className={classes.noSelect}>
-        <ObserverUIContainer />
+        <HighlightErrorBoundary>
+          <ObserverUIContainer />
+        </HighlightErrorBoundary>
       </Box>
       <Box className={[classes.noSelect, classes.sealogBox]}>
         <iframe
           src={SEALOG_URL}
-          className={classes.sealogFrame}
+          className={`${classes.sealogFrame} highlight-block`}
           title="sealog"
         />
       </Box>
