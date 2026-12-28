@@ -1,8 +1,8 @@
-import React, { useEffect, useRef } from "react";
+import React, { useRef } from "react";
 import makeStyles from '@mui/styles/makeStyles';
 import { Card, CardContent } from "@mui/material";
 // local import
-import { useStream, useStreamStatus } from "./WebRtcProvider";
+import { useStream, useStreamStatus, useVideoStream } from "./WebRtcProvider";
 import VideoStatusOverlay from "./VideoStatusOverlay";
 
 const useStyles = makeStyles((theme) => ({
@@ -32,16 +32,7 @@ export default function MiniVideo({ videoSrc, videoType, header, id }) {
   const videoElem = useRef(null);
   const stream = useStream(videoSrc);
   const status = useStreamStatus(videoSrc);
-
-  useEffect(() => {
-    const el = videoElem.current;
-    if (el && stream) {
-      el.srcObject = stream;
-      // Sharing one MediaStream across elements: autoPlay doesn't reliably
-      // start a second element, so kick off playback explicitly.
-      el.play?.().catch(() => {});
-    }
-  }, [stream]);
+  useVideoStream(videoElem, stream);
 
   return (
     <Card className={`${classes.root}`}>

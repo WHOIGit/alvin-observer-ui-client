@@ -8,6 +8,9 @@ export const PLAYER_STATUS = {
 
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 10000;
+// Wall-clock minus performance.now() drift (ms) while hidden that indicates
+// the OS suspended the monotonic uptime clock for hardware sleep.
+const DEEP_SLEEP_DRIFT_MS = 1000;
 
 // Media-progress watchdog. The peer connection can stay "connected" at the
 // ICE/transport level while zero frames actually decode (a frozen picture),
@@ -40,6 +43,7 @@ export default class WebRtcPlayer {
   closed = false;
   reconnectTimer = null;
   reconnectAttempts = 0;
+  hiddenClock = null;
 
   // Media-progress watchdog state.
   statsTimer = null;
@@ -59,6 +63,9 @@ export default class WebRtcPlayer {
     // keep rendering without re-wiring.
     this.mediastream = new MediaStream();
 
+    window.addEventListener("pageshow", this.handlePageShow);
+    document.addEventListener("visibilitychange", this.handleVisibilityChange);
+
     this.play();
   }
 
@@ -71,6 +78,39 @@ export default class WebRtcPlayer {
       } catch (_) {}
     }
   }
+
+  // BFCache freezes JS while closing the underlying sockets; on restore,
+  // RTCPeerConnection continues reporting "connected" until ICE times out.
+  handlePageShow = (event) => {
+    this.hiddenClock = null;
+    if (!this.closed && event.persisted) {
+      this.reconnectNow();
+    }
+  };
+
+  // Detect hardware sleep via wall-clock vs. monotonic uptime drift. If the
+  // device stayed awake while hidden (drift ~0), leave the live connection
+  // alone; if the OS put the hardware to sleep (pausing performance.now() and
+  // tearing down sockets) for less than WebRTC's STUN timeout, RTCPeerConnection
+  // still reports "connected" on wake and would otherwise wait for the stats
+  // watchdog before reconnecting.
+  handleVisibilityChange = () => {
+    if (this.closed) return;
+    const nowWall = Date.now();
+    const nowPerf = performance.now();
+    if (document.visibilityState === "hidden") {
+      this.hiddenClock = { wall: nowWall, perf: nowPerf };
+      return;
+    }
+    if (document.visibilityState === "visible" && this.hiddenClock) {
+      const drift =
+        nowWall - this.hiddenClock.wall - (nowPerf - this.hiddenClock.perf);
+      this.hiddenClock = null;
+      if (drift > DEEP_SLEEP_DRIFT_MS) {
+        this.reconnectNow();
+      }
+    }
+  };
 
   handleConnectionStateChange = () => {
     if (!this.webrtc) return;
@@ -192,6 +232,19 @@ export default class WebRtcPlayer {
     }, delay);
   }
 
+  // Tear down and renegotiate immediately, bypassing any pending backoff
+  // timer (used when the page wakes or returns from BFCache).
+  reconnectNow() {
+    if (this.closed) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.reconnectAttempts = 0;
+    this.setStatus(PLAYER_STATUS.RECONNECTING);
+    this.play();
+  }
+
   // Close the current peer connection and release its tracks, keeping the
   // shared MediaStream object intact (used between reconnect attempts).
   teardownPeer() {
@@ -230,11 +283,11 @@ export default class WebRtcPlayer {
 
     // Always start from a clean peer connection so reconnect attempts don't
     // stack RTCPeerConnections or leave stale tracks attached.
+    const isReconnect =
+      this.status === PLAYER_STATUS.RECONNECTING || this.reconnectAttempts > 0;
     this.teardownPeer();
     this.setStatus(
-      this.reconnectAttempts > 0
-        ? PLAYER_STATUS.RECONNECTING
-        : PLAYER_STATUS.CONNECTING
+      isReconnect ? PLAYER_STATUS.RECONNECTING : PLAYER_STATUS.CONNECTING
     );
 
     if (!this.mediastream) this.mediastream = new MediaStream();
@@ -257,43 +310,46 @@ export default class WebRtcPlayer {
     this.startStatsMonitor();
   }
 
-  async waitForIceGatheringComplete() {
-    if (this.webrtc.iceGatheringState === "complete") {
+  async waitForIceGatheringComplete(pc) {
+    if (!pc || pc.iceGatheringState === "complete") {
       return;
     }
 
     await new Promise((resolve) => {
       const checkState = () => {
-        if (this.webrtc.iceGatheringState === "complete") {
-          this.webrtc.removeEventListener(
-            "icegatheringstatechange",
-            checkState
-          );
+        if (this.webrtc !== pc || pc.iceGatheringState === "complete") {
+          pc.removeEventListener("icegatheringstatechange", checkState);
           resolve();
         }
       };
 
-      this.webrtc.addEventListener("icegatheringstatechange", checkState);
+      pc.addEventListener("icegatheringstatechange", checkState);
     });
   }
 
   async handleNegotiationNeeded() {
+    const pc = this.webrtc;
+    if (!pc || this.closed) return;
+
     try {
-      const offer = await this.webrtc.createOffer({
+      const offer = await pc.createOffer({
         offerToReceiveAudio: false,
         offerToReceiveVideo: true,
       });
-      await this.webrtc.setLocalDescription(offer);
-      await this.waitForIceGatheringComplete();
+      await pc.setLocalDescription(offer);
+      await this.waitForIceGatheringComplete(pc);
+      if (this.webrtc !== pc) return;
 
-      const response = await this.sendOffer();
-      await this.webrtc.setRemoteDescription(
+      const response = await this.sendOffer(pc.localDescription.sdp);
+      if (this.webrtc !== pc) return;
+      await pc.setRemoteDescription(
         new RTCSessionDescription({
           type: "answer",
           sdp: response,
         })
       );
     } catch (error) {
+      if (this.closed || this.webrtc !== pc) return;
       // A failed signalling exchange (e.g. the stream server is down) never
       // produces an ICE state change, so reconnect must be driven from here.
       console.error(`webRTC - negotiation failed for ${this.stream}: ${error}`);
@@ -301,24 +357,24 @@ export default class WebRtcPlayer {
     }
   }
 
-  async sendOffer() {
+  async sendOffer(sdp) {
     switch (this.protocol) {
       case "whep":
-        return this.sendWhepOffer();
+        return this.sendWhepOffer(sdp);
       case "rtsptoweb":
-        return this.sendRtspToWebOffer();
+        return this.sendRtspToWebOffer(sdp);
       default:
         throw new Error(`Unsupported video stream protocol: ${this.protocol}`);
     }
   }
 
-  async sendWhepOffer() {
+  async sendWhepOffer(sdp) {
     const response = await fetch(this.getStreamUrl(), {
       method: "POST",
       headers: {
         "Content-Type": "application/sdp",
       },
-      body: this.webrtc.localDescription.sdp,
+      body: sdp,
     });
     const body = await response.text();
 
@@ -329,9 +385,9 @@ export default class WebRtcPlayer {
     return body;
   }
 
-  async sendRtspToWebOffer() {
+  async sendRtspToWebOffer(sdp) {
     const formData = new FormData();
-    formData.append("data", btoa(this.webrtc.localDescription.sdp));
+    formData.append("data", btoa(sdp));
 
     const response = await fetch(this.getStreamUrl(), {
       method: "POST",
@@ -346,8 +402,28 @@ export default class WebRtcPlayer {
     return atob(body);
   }
 
+  notifyStreamUpdated() {
+    this.mediastream?.dispatchEvent(new Event("addtrack"));
+  }
+
   handleTrack(event) {
-    if (this.mediastream) this.mediastream.addTrack(event.track);
+    if (!this.mediastream) return;
+    const track = event.track;
+    this.mediastream.addTrack(track);
+    // Script-driven MediaStream.addTrack() does not fire a native `addtrack`
+    // event. Notify <video> sinks both on attachment and when the first frame
+    // unmutes the track so MobileSafari exits the `ended`/`paused` state left
+    // behind by teardownPeer().
+    this.notifyStreamUpdated();
+    track.addEventListener(
+      "unmute",
+      () => {
+        if (this.mediastream?.getTracks().includes(track)) {
+          this.notifyStreamUpdated();
+        }
+      },
+      { once: true }
+    );
   }
 
   removeTrack(event) {
@@ -356,6 +432,11 @@ export default class WebRtcPlayer {
 
   close() {
     this.closed = true;
+    window.removeEventListener("pageshow", this.handlePageShow);
+    document.removeEventListener(
+      "visibilitychange",
+      this.handleVisibilityChange
+    );
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
