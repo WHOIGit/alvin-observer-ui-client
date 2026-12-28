@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { useSelector } from "react-redux";
 // local
-import { useStream } from "../camera-controls/WebRtcProvider";
+import { useStream, useVideoStream } from "../camera-controls/WebRtcProvider";
 
 // "Grow in place" transition for the observer camera view.
 //
@@ -42,13 +42,7 @@ export default function GrowOverlay({ active }) {
   const firstRun = useRef(true);
 
   // Keep the overlay pointed at the shared stream.
-  useEffect(() => {
-    const el = videoRef.current;
-    if (el && stream) {
-      el.srcObject = stream;
-      el.play?.().catch(() => {});
-    }
-  }, [stream]);
+  useVideoStream(videoRef, stream);
 
   // Cache whichever resting rect is currently measurable, so both directions of
   // the animation have a source and a target.

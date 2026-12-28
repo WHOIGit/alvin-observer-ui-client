@@ -124,3 +124,29 @@ export function useStreamStatus(src) {
   const statuses = useContext(StreamStatusContext);
   return src ? statuses[src] ?? null : null;
 }
+
+// Binds a <video> element to a shared MediaStream and resumes playback when
+// WebRtcPlayer swaps tracks on reconnect (removing the old track puts
+// MobileSafari's <video> into `ended`/`paused`, and script-driven addTrack()
+// does not re-trigger autoPlay).
+export function useVideoStream(videoRef, stream) {
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !stream) return undefined;
+
+    const attachAndPlay = () => {
+      if (el.srcObject !== stream || el.ended) {
+        el.srcObject = stream;
+      }
+      if (el.paused || el.ended) {
+        el.play().catch(() => {});
+      }
+    };
+
+    attachAndPlay();
+    stream.addEventListener("addtrack", attachAndPlay);
+    return () => {
+      stream.removeEventListener("addtrack", attachAndPlay);
+    };
+  }, [videoRef, stream]);
+}

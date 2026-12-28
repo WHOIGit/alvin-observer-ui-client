@@ -1,9 +1,9 @@
-import React, { useRef, useEffect } from "react";
+import React, { useRef } from "react";
 import { useSelector } from "react-redux";
 import makeStyles from '@mui/styles/makeStyles';
 
 // local imports
-import { useStream, useStreamStatus } from "./WebRtcProvider";
+import { useStream, useStreamStatus, useVideoStream } from "./WebRtcProvider";
 import VideoStatusOverlay from "./VideoStatusOverlay";
 import { selectOwnStationId } from "./cameraControlsSlice";
 
@@ -31,14 +31,7 @@ export default function LargeVideo() {
   const src = ownStationId ? observerVideoSrc : null;
   const stream = useStream(src);
   const status = useStreamStatus(src);
-
-  useEffect(() => {
-    const el = videoElem.current;
-    if (el && stream) {
-      el.srcObject = stream;
-      el.play?.().catch(() => {});
-    }
-  }, [stream]);
+  useVideoStream(videoElem, stream);
 
   return (
     <div className={classes.root}>
