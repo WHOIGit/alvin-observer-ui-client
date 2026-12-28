@@ -16,5 +16,6 @@ export async function restartServer(
   await fetch(`https://${hostname}/restart`, {
     method: "GET",
     mode: "no-cors",
+    cache: "no-store",
   });
 }

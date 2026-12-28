@@ -295,4 +295,29 @@ describe("WebRtcPlayer reconnection", () => {
     expect(FakeRTCPeerConnection.instances).toHaveLength(2);
     player.close();
   });
+
+  test("sets cache: no-store on WHEP and RTSPtoWeb SDP offer fetches", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, text: async () => "v=0-answer" })
+      .mockResolvedValueOnce({
+        ok: true,
+        text: async () => btoa("v=0-answer"),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const player = new WebRtcPlayer("stream", "0");
+    await player.sendWhepOffer("v=0-offer");
+    await player.sendRtspToWebOffer("v=0-offer");
+
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({
+      method: "POST",
+      cache: "no-store",
+    });
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: "POST",
+      cache: "no-store",
+    });
+    player.close();
+  });
 });

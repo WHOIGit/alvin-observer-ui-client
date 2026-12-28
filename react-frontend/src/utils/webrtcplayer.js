@@ -371,6 +371,7 @@ export default class WebRtcPlayer {
   async sendWhepOffer(sdp) {
     const response = await fetch(this.getStreamUrl(), {
       method: "POST",
+      cache: "no-store",
       headers: {
         "Content-Type": "application/sdp",
       },
@@ -391,6 +392,7 @@ export default class WebRtcPlayer {
 
     const response = await fetch(this.getStreamUrl(), {
       method: "POST",
+      cache: "no-store",
       body: formData,
     });
     const body = await response.text();

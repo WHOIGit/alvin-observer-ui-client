@@ -18,6 +18,7 @@ test("issues a no-cors GET to the current host's /restart endpoint", async () =>
     {
       method: "GET",
       mode: "no-cors",
+      cache: "no-store",
     }
   );
 });
@@ -32,5 +33,6 @@ test("allows overriding the target hostname", async () => {
   expect(fetchSpy).toHaveBeenCalledWith("https://128.128.184.62/restart", {
     method: "GET",
     mode: "no-cors",
+    cache: "no-store",
   });
 });

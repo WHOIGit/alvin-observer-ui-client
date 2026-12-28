@@ -924,7 +924,7 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
     const base = `${endpoint.server}${endpoint.path}`.replace(/\/+$/, "");
     const response = await fetch(
       `${base}/encoder/${encodeURIComponent(name)}/${action}`,
-      { method: "POST" }
+      { method: "POST", cache: "no-store" }
     );
     if (!response.ok) {
       throw new Error(
