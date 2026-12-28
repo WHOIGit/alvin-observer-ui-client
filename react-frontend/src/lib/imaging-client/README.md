@@ -80,7 +80,6 @@ interface ImagingClient {
   // v1.5 REST actions
   restartEncoder(name: string): Promise<void>;
   rebootEncoder(name: string): Promise<void>;
-  restartServer(): Promise<void>;
 
   close(): void;
 }
@@ -89,7 +88,6 @@ interface ImagingClient {
 - `station(stationId)` accepts any [station identifier](#station-identifiers) and returns the (cached) station for it; the same station always yields the same object.
 - `onSystemMessage` connects to the v1.5 `/system` namespace; the server replays buffered alerts on connect, so late subscribers still see active alerts.
 - `restartEncoder` / `rebootEncoder` POST to the v1.5 REST API and reject if no `"1.5"` endpoint is configured.
-- `restartServer` is a fire-and-forget restart of the imaging server host (the page's own host). The request is opaque (`no-cors`); it resolves without a readable response.
 - `close()` hard-tears-down every connection the client owns *without* the per-namespace good-bye. Intended for tests and full shutdowns; the shared client normally lives for the page's lifetime.
 
 Nav, sensor, and system payloads are delivered as received:

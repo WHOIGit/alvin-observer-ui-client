@@ -1,7 +1,7 @@
 import React from "react";
 import makeStyles from "@mui/styles/makeStyles";
 import bombIcon from "../../images/bomb.png";
-import { getSharedImagingClient } from "../../lib/imaging-client";
+import { restartServer } from "../../lib/restart-client";
 
 // How long the button must be held before the restart fires.
 const HOLD_MS = 5000;
@@ -178,8 +178,7 @@ export default function RestartButton() {
     if (firedRef.current) return;
     firedRef.current = true;
     setProgress(1);
-    getSharedImagingClient()
-      .restartServer()
+    restartServer()
       .catch(() => {})
       .finally(() => {
         window.location.reload();
