@@ -7,13 +7,20 @@
 
 import socketIOClient from "socket.io-client";
 import type { Socket } from "socket.io-client";
+import { H } from "highlight.run";
+import { SpanStatusCode } from "@opentelemetry/api";
+import type { Span } from "@opentelemetry/api";
+import { getObservabilityAttributes } from "./observability-context";
 import { EVENTS } from "./protocol";
 import type { WsEndpoints } from "./types";
+
+const CONNECT_ERROR_THROTTLE_MS = 10_000;
 
 interface PoolEntry {
   socket: Socket;
   refCount: number;
   key: string;
+  dispose: () => void;
 }
 
 export interface ConnectionPool {
@@ -54,7 +61,100 @@ export function createConnectionPool(getEndpoints: () => WsEndpoints): Connectio
         path: endpoint.path + "socket.io",
         transports: ["websocket"],
       });
-      entry = { socket, refCount: 0, key };
+
+      let outageSpan: Span | null = null;
+      let outageStartedAt = 0;
+      let reconnectAttempts = 0;
+      let lastErrorAt = -Infinity;
+
+      const closeOutage = (reason = "closed") => {
+        if (!outageSpan) return;
+        const now = Date.now();
+        outageSpan.setAttributes({
+          "outage.duration_ms": now - outageStartedAt,
+          "outage.abandoned_reason": reason,
+        });
+        outageSpan.setStatus({ code: SpanStatusCode.ERROR, message: reason });
+        outageSpan.end(now);
+        outageSpan = null;
+      };
+
+      const onPageHide = (event: PageTransitionEvent) => {
+        if (!event.persisted) {
+          closeOutage("pagehide");
+        }
+      };
+      window.addEventListener("pagehide", onPageHide, true);
+
+      const dispose = () => {
+        window.removeEventListener("pagehide", onPageHide, true);
+        closeOutage("closed");
+      };
+
+      socket.on("disconnect", (reason) => {
+        if (reason === "io client disconnect") return;
+        H.track("websocket.disconnected", {
+          namespace,
+          apiVersion,
+          reason: String(reason),
+          ...getObservabilityAttributes(),
+        });
+        if (!outageSpan) {
+          outageStartedAt = Date.now();
+          reconnectAttempts = 0;
+          H.startManualSpan(
+            "websocket.outage",
+            {
+              startTime: outageStartedAt,
+              attributes: {
+                ...getObservabilityAttributes(),
+                "network.namespace": namespace,
+                "alvin.api_version": apiVersion,
+                "websocket.disconnect_reason": String(reason),
+              },
+            },
+            (span) => {
+              outageSpan = span;
+            }
+          );
+        }
+      });
+
+      socket.io?.on?.("reconnect_attempt", (attempt) => {
+        reconnectAttempts = attempt;
+      });
+
+      socket.on("connect_error", (err) => {
+        const error = err instanceof Error ? err : new Error(String(err));
+        outageSpan?.recordException(error);
+        const now = Date.now();
+        if (now - lastErrorAt >= CONNECT_ERROR_THROTTLE_MS) {
+          lastErrorAt = now;
+          H.consumeError(error, "Socket.IO connect_error", { namespace, apiVersion });
+        }
+      });
+
+      socket.on("connect", () => {
+        if (!outageSpan) return;
+        const now = Date.now();
+        const durationMs = now - outageStartedAt;
+        outageSpan.setAttributes({
+          "outage.duration_ms": durationMs,
+          "reconnect.attempts": reconnectAttempts,
+        });
+        outageSpan.setStatus({ code: SpanStatusCode.OK });
+        outageSpan.end(now);
+        outageSpan = null;
+        lastErrorAt = -Infinity;
+        H.track("websocket.reconnected", {
+          namespace,
+          apiVersion,
+          duration_ms: durationMs,
+          ...getObservabilityAttributes(),
+        });
+      });
+
+      entry = { socket, refCount: 0, key, dispose };
       pool.set(key, entry);
     }
     return entry;
@@ -84,6 +184,7 @@ export function createConnectionPool(getEndpoints: () => WsEndpoints): Connectio
         entry.refCount -= 1;
         if (entry.refCount <= 0) {
           pool.delete(entry.key);
+          entry.dispose();
 
           // Good bye message to server is a historical part of the ICS
           // protocol, sent before the transport goes down.
@@ -105,6 +206,7 @@ export function createConnectionPool(getEndpoints: () => WsEndpoints): Connectio
 
     closeAll() {
       for (const entry of pool.values()) {
+        entry.dispose();
         try {
           entry.socket.disconnect();
         } catch (_) {

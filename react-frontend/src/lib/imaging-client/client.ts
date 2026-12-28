@@ -12,6 +12,10 @@
 
 import { v4 as uuidv4 } from "uuid";
 import type { Socket } from "socket.io-client";
+import { H } from "highlight.run";
+import { SpanStatusCode, context, propagation } from "@opentelemetry/api";
+import type { Context, Span } from "@opentelemetry/api";
+import { getObservabilityAttributes } from "./observability-context";
 import { createConnectionPool } from "./connection-pool";
 import type { ConnectionPool } from "./connection-pool";
 import {
@@ -63,6 +67,9 @@ const V1_5 = "1.5";
 
 /** Upper bound on unacknowledged commands tracked per station. */
 const MAX_PENDING_ACKS = 256;
+
+/** How long a command span waits for a receipt before closing as timed out. */
+const COMMAND_SPAN_TIMEOUT_MS = 15_000;
 
 /**
  * Command kinds safe to drop first when the pending-ack table overflows:
@@ -295,6 +302,12 @@ function defaultEndpoints(): WsEndpoints {
   return (globalThis as { WS_ENDPOINTS?: WsEndpoints }).WS_ENDPOINTS as WsEndpoints;
 }
 
+function shouldPropagateWsTraceContext(): boolean {
+  return (
+    globalThis as { HIGHLIGHT_CONFIG?: { propagateWsTraceContext?: boolean } }
+  ).HIGHLIGHT_CONFIG?.propagateWsTraceContext === true;
+}
+
 /**
  * The incoming `newCameraCommand` event multiplexes several server message
  * shapes; anything that is not a recognized broadcast is treated as a
@@ -353,6 +366,7 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
   function createStation(id: StationId): Station {
     const info = getStationInfo(id);
     const namespacePath = info.namespacePath;
+    const stationRole = info.namespace as "pilot" | "port" | "stbd";
 
     interface CommandResultSubscriber {
       cb: (result: CommandResult) => void;
@@ -365,8 +379,81 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
       payload: SentCommand["payload"];
       resolve: (result: CommandResult) => void;
       reject: (error: Error) => void;
+      span?: Span;
+      spanEnded?: boolean;
+      timeoutId?: ReturnType<typeof setTimeout>;
+      onGestureError?: () => void;
     }
     const pendingAcks = new Map<string, PendingCommand>();
+
+    interface ActiveGesture {
+      span: Span;
+      ctx: Context;
+      ticks: number;
+      errors: number;
+      stopTimer?: ReturnType<typeof setTimeout>;
+      stopLoop?: () => void;
+    }
+    const activeDrives = new Map<DriveKind, ActiveGesture>();
+    const activePanTilts = new Set<ActiveGesture>();
+
+    function finishCommandSpan(
+      pending: PendingCommand,
+      abandonedReason?: "evicted" | "timeout" | "client_closed",
+      failedError?: CommandFailedError
+    ) {
+      if (pending.timeoutId !== undefined) {
+        clearTimeout(pending.timeoutId);
+        pending.timeoutId = undefined;
+      }
+      if (!pending.span || pending.spanEnded) return;
+      pending.spanEnded = true;
+      if (failedError) {
+        pending.span.recordException(failedError);
+        pending.span.setStatus({
+          code: SpanStatusCode.ERROR,
+          message: failedError.message,
+        });
+        const attrs = getObservabilityAttributes(stationRole);
+        H.consumeError(failedError, "Camera command failed", {
+          eventId: failedError.result.eventId,
+          kind: String(failedError.result.kind ?? ""),
+          action: String(failedError.result.payload.action?.name ?? ""),
+          status: String(failedError.result.receipt.receipt?.status ?? ""),
+          station: attrs["alvin.station"] ?? stationRole,
+          targetStation: pending.payload.observerSideOverride ?? stationRole,
+        });
+      } else if (abandonedReason) {
+        pending.span.setAttribute(
+          "alvin.command.abandoned_reason",
+          abandonedReason
+        );
+        pending.span.setStatus({
+          code: SpanStatusCode.ERROR,
+          message: abandonedReason,
+        });
+      } else {
+        pending.span.setStatus({ code: SpanStatusCode.OK });
+      }
+      pending.span.end();
+    }
+
+    function finishGesture(gesture: ActiveGesture, abandoned?: "client_closed") {
+      if (gesture.stopTimer !== undefined) {
+        clearTimeout(gesture.stopTimer);
+        gesture.stopTimer = undefined;
+      }
+      gesture.stopLoop?.();
+      gesture.span.setAttributes({
+        "alvin.gesture.tick_count": gesture.ticks,
+        "alvin.gesture.error_count": gesture.errors,
+      });
+      if (abandoned) {
+        gesture.span.setAttribute("alvin.command.abandoned_reason", abandoned);
+        gesture.span.setStatus({ code: SpanStatusCode.ERROR, message: abandoned });
+      }
+      gesture.span.end();
+    }
 
     // The socket most recently used for sending. After the station's last
     // reference is released and its connection torn down, stray sends (e.g.
@@ -387,7 +474,18 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
       | undefined;
 
     stationResets.set(id, () => {
+      for (const pending of pendingAcks.values()) {
+        finishCommandSpan(pending, "client_closed");
+      }
       pendingAcks.clear();
+      for (const drive of activeDrives.values()) {
+        finishGesture(drive, "client_closed");
+      }
+      activeDrives.clear();
+      for (const pt of activePanTilts) {
+        finishGesture(pt, "client_closed");
+      }
+      activePanTilts.clear();
       lastSendSocket = null;
       latestActiveCamera = null;
       latestCameraList = [];
@@ -451,9 +549,13 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
           latestActiveCamera = result.value;
         }
         if (result.isOk) {
+          finishCommandSpan(pending);
           pending.resolve(result);
         } else {
-          pending.reject(new CommandFailedError(result));
+          const err = new CommandFailedError(result);
+          finishCommandSpan(pending, undefined, err);
+          pending.onGestureError?.();
+          pending.reject(err);
         }
         for (const { cb, shouldDeliver } of commandResultCallbacks) {
           try {
@@ -468,18 +570,59 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
       });
     }
 
+    interface GestureTickOptions {
+      suppressSpan: true;
+      parentContext: Context;
+      onError: () => void;
+    }
+
     function sendCommand(
       kind: CommandKind | null,
       body: CameraCommandBody,
-      context: CommandContext = {}
+      cmdContext: CommandContext = {},
+      gesture?: GestureTickOptions
     ): SentCommand {
       const payload = buildCameraCommand({
         station: id,
-        activeCamera: context.activeCamera,
+        activeCamera: cmdContext.activeCamera,
         body,
         uuid,
         now,
       });
+
+      let span: Span | undefined;
+      if (!gesture) {
+        const val = body.action.value;
+        const attributes: Record<string, string | number | boolean> = {
+          ...getObservabilityAttributes(stationRole),
+          "alvin.event_id": payload.eventId,
+          "alvin.target.station": body.observerSideOverride ?? stationRole,
+          "alvin.command.action": body.action.name,
+          ...(payload.camera != null ? { "alvin.camera.id": payload.camera } : {}),
+          ...(val != null
+            ? {
+                "alvin.command.value":
+                  typeof val === "string" ||
+                  typeof val === "number" ||
+                  typeof val === "boolean"
+                    ? val
+                    : JSON.stringify(val),
+              }
+            : {}),
+        };
+        H.startManualSpan(
+          `imaging.command.${kind ?? body.action.name}`,
+          { attributes },
+          (s) => {
+            span = s;
+            if (shouldPropagateWsTraceContext()) {
+              propagation.inject(context.active(), payload);
+            }
+          }
+        );
+      } else if (shouldPropagateWsTraceContext()) {
+        propagation.inject(gesture.parentContext, payload);
+      }
 
       let resolve!: (result: CommandResult) => void;
       let reject!: (error: Error) => void;
@@ -504,9 +647,27 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
           }
         }
         evicted ??= pendingAcks.keys().next().value;
-        if (evicted !== undefined) pendingAcks.delete(evicted);
+        if (evicted !== undefined) {
+          const old = pendingAcks.get(evicted);
+          pendingAcks.delete(evicted);
+          if (old) finishCommandSpan(old, "evicted");
+        }
       }
-      pendingAcks.set(payload.eventId, { kind, payload, resolve, reject });
+      const entry: PendingCommand = {
+        kind,
+        payload,
+        resolve,
+        reject,
+        span,
+        onGestureError: gesture?.onError,
+      };
+      if (span) {
+        entry.timeoutId = setTimeout(
+          () => finishCommandSpan(entry, "timeout"),
+          COMMAND_SPAN_TIMEOUT_MS
+        );
+      }
+      pendingAcks.set(payload.eventId, entry);
 
       let socket = pool.peek(namespacePath, V1) ?? lastSendSocket;
       if (!socket) {
@@ -555,18 +716,46 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
       });
     }
 
-    function camera(id: string | null): CameraHandle {
-      const context: CommandContext = { activeCamera: id };
-      const setting = (kind: CommandKind, name: string) => (value: string) =>
-        sendCommand(kind, { action: { name, value } }, context);
+    function startGesture(name: string, camId: string | null): ActiveGesture {
+      let span!: Span;
+      let ctx: Context = context.active();
+      H.startManualSpan(
+        name,
+        {
+          attributes: {
+            ...getObservabilityAttributes(stationRole),
+            "alvin.target.station": stationRole,
+            ...(camId != null ? { "alvin.camera.id": camId } : {}),
+          },
+        },
+        (s) => {
+          span = s;
+          ctx = context.active();
+        }
+      );
+      return { span, ctx, ticks: 0, errors: 0 };
+    }
 
-      const focus = (control: FocusControl | string) =>
+    function camera(camId: string | null): CameraHandle {
+      const cmdContext: CommandContext = { activeCamera: camId };
+      const setting = (kind: CommandKind, name: string) => (value: string) =>
+        sendCommand(kind, { action: { name, value } }, cmdContext);
+
+      const focus = (
+        control: FocusControl | string,
+        gesture?: GestureTickOptions
+      ) =>
         sendCommand(
           COMMAND_KINDS.FOCUS,
           { action: { name: ACTIONS.focusControl, value: control } },
-          context
+          cmdContext,
+          gesture
         );
-      const zoom = (control: ZoomControl | string, speed?: number) => {
+      const zoom = (
+        control: ZoomControl | string,
+        speed?: number,
+        gesture?: GestureTickOptions
+      ) => {
         const isContinuous =
           control === ZOOM_CONTROLS.TELEPHOTO_CONTINUOUS ||
           control === ZOOM_CONTROLS.WIDE_CONTINUOUS;
@@ -579,10 +768,11 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
                 isContinuous && speed != null ? `${control}:${speed}` : control,
             },
           },
-          context
+          cmdContext,
+          gesture
         );
       };
-      const panTilt = (value: unknown) =>
+      const panTilt = (value: unknown, gesture?: GestureTickOptions) =>
         sendCommand(
           COMMAND_KINDS.PAN_TILT,
           {
@@ -594,11 +784,20 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
               timestamp: now().toISOString(),
             },
           },
-          context
+          cmdContext,
+          gesture
         );
 
+      const tickOpts = (g: ActiveGesture): GestureTickOptions => ({
+        suppressSpan: true,
+        parentContext: g.ctx,
+        onError: () => {
+          g.errors += 1;
+        },
+      });
+
       return {
-        id,
+        id: camId,
         setIso: setting(COMMAND_KINDS.SET_ISO, ACTIONS.iso),
         setShutter: setting(COMMAND_KINDS.SET_SHUTTER, ACTIONS.shutter),
         setIris: setting(COMMAND_KINDS.SET_IRIS, ACTIONS.iris),
@@ -620,31 +819,61 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
                 value: WHITE_BALANCE_ONE_PUSH_TRIGGER,
               },
             },
-            context
+            cmdContext
           ),
-        focus,
-        zoom,
+        focus: (control) => focus(control),
+        zoom: (control, speed) => zoom(control, speed),
         drive: (kind) => ({
-          move: (control, speed) =>
-            kind === "zoom" ? zoom(control, speed) : focus(control),
+          move: (control, speed) => {
+            let entry = activeDrives.get(kind);
+            if (entry?.stopTimer !== undefined) {
+              clearTimeout(entry.stopTimer);
+              entry.stopTimer = undefined;
+            }
+            if (!entry) {
+              entry = startGesture(`imaging.gesture.${kind}`, camId);
+              activeDrives.set(kind, entry);
+            }
+            entry.ticks += 1;
+            const opts = tickOpts(entry);
+            return kind === "zoom"
+              ? zoom(control, speed, opts)
+              : focus(control, opts);
+          },
           stop: () => {
-            setTimeout(() => {
+            const entry = activeDrives.get(kind);
+            if (entry?.stopTimer !== undefined) return;
+            const timer = setTimeout(() => {
+              const opts = entry ? tickOpts(entry) : undefined;
               if (kind === "zoom") {
-                zoom(ZOOM_CONTROLS.STOP);
+                zoom(ZOOM_CONTROLS.STOP, undefined, opts);
               } else {
-                focus(FOCUS_CONTROLS.STOP);
+                focus(FOCUS_CONTROLS.STOP, opts);
+              }
+              if (entry && activeDrives.get(kind) === entry) {
+                entry.stopTimer = undefined;
+                entry.ticks += 1;
+                activeDrives.delete(kind);
+                finishGesture(entry);
               }
             }, DRIVE_STOP_DELAY_MS);
+            if (entry) entry.stopTimer = timer;
           },
         }),
-        panTilt,
+        panTilt: (value) => panTilt(value),
         startPanTilt: (move) => {
           // Pin the station connection for the life of the drive so a final
           // stop can still be sent before good-bye/disconnect even if the UI
           // provider unmounts first.
           const { socket, release } = pool.acquire(namespacePath, V1);
           ensureStationListeners(socket);
-          panTilt(move);
+          const gesture = startGesture("imaging.gesture.panTilt", camId);
+          activePanTilts.add(gesture);
+          const sendTick = (m: PanTiltMove) => {
+            gesture.ticks += 1;
+            panTilt(m, tickOpts(gesture));
+          };
+          sendTick(move);
           let lastPosition = move.position;
           // Until the first update arrives, hold-still re-sends the start
           // position as a distance-0 move (angle/direction may be absent).
@@ -654,7 +883,7 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
             actionType: "move",
           };
           const interval = setInterval(
-            () => panTilt(lastMove),
+            () => sendTick(lastMove),
             PAN_TILT_RESEND_MS
           );
           let isDone = false;
@@ -663,6 +892,9 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
             isDone = true;
             clearInterval(interval);
             return true;
+          };
+          gesture.stopLoop = () => {
+            stopInterval();
           };
           return {
             update(next) {
@@ -675,19 +907,23 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
             },
             end(finalMove) {
               if (!stopInterval()) return;
+              activePanTilts.delete(gesture);
               try {
                 const stopMove: PanTiltMove =
                   finalMove ??
                   (lastPosition !== undefined
                     ? { actionType: "end", position: lastPosition }
                     : { actionType: "end" });
-                panTilt(stopMove);
+                sendTick(stopMove);
               } finally {
+                finishGesture(gesture);
                 release();
               }
             },
             cancel() {
               if (!stopInterval()) return;
+              activePanTilts.delete(gesture);
+              finishGesture(gesture);
               release();
             },
           };
@@ -704,13 +940,13 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
                 },
               },
             },
-            context
+            cmdContext
           ),
         setCaptureInterval: (seconds) =>
           sendCommand(
             COMMAND_KINDS.SET_CAPTURE_INTERVAL,
             { action: { name: ACTIONS.stillImageCapture, value: seconds } },
-            context
+            cmdContext
           ),
       };
     }
@@ -959,20 +1195,44 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
   }
 
   async function encoderAction(name: string, action: string): Promise<void> {
-    const endpoint = getEndpoints()?.[V1_5];
-    if (!endpoint) {
-      throw new Error(`No WS_ENDPOINTS entry for API version ${V1_5}`);
-    }
-    const base = `${endpoint.server}${endpoint.path}`.replace(/\/+$/, "");
-    const response = await fetch(
-      `${base}/encoder/${encodeURIComponent(name)}/${action}`,
-      { method: "POST" }
+    return H.startSpan(
+      `imaging.encoder.${action}`,
+      {
+        attributes: {
+          ...getObservabilityAttributes(),
+          "alvin.encoder.name": name,
+          "alvin.encoder.action": action,
+        },
+      },
+      async (span) => {
+        try {
+          const endpoint = getEndpoints()?.[V1_5];
+          if (!endpoint) {
+            throw new Error(`No WS_ENDPOINTS entry for API version ${V1_5}`);
+          }
+          const base = `${endpoint.server}${endpoint.path}`.replace(/\/+$/, "");
+          const response = await fetch(
+            `${base}/encoder/${encodeURIComponent(name)}/${action}`,
+            { method: "POST" }
+          );
+          if (!response.ok) {
+            throw new Error(
+              `Encoder ${action} failed for ${name}: HTTP ${response.status}`
+            );
+          }
+        } catch (err) {
+          if ((err as { name?: string })?.name === "AbortError") {
+            span?.setAttribute("http.aborted", true);
+            throw err;
+          }
+          const error = err instanceof Error ? err : new Error(String(err));
+          span?.recordException(error);
+          span?.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
+          H.consumeError(error, `Encoder ${action} failed`, { encoder: name, action });
+          throw error;
+        }
+      }
     );
-    if (!response.ok) {
-      throw new Error(
-        `Encoder ${action} failed for ${name}: HTTP ${response.status}`
-      );
-    }
   }
 
   const client: ImagingClient = {
