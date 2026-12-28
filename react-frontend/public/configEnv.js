@@ -26,3 +26,13 @@ window.PORT_RECORDER_VIDEO = "port_rec";
 window.STBD_OBSERVER_VIDEO = "stbd_mon";
 window.STBD_RECORDER_VIDEO = "stbd_rec";
 window.PILOT_VIDEO = "pilot_mon";
+
+// Highlight.io / OpenTelemetry observability config (air-gapped via /gaslight)
+window.HIGHLIGHT_CONFIG = {
+  enabled: true,
+  projectId: "1",
+  environment: "production",
+  backendUrl: `https://${window.location.hostname}/gaslight/public`,
+  otlpEndpoint: `https://${window.location.hostname}/gaslight/otel`,
+  propagateWsTraceContext: false,
+};

@@ -40,3 +40,15 @@ export const ENCODER_KEYS = {
   portRecorder: "port_rec_enc",
   stbdRecorder: "stbd_rec_enc",
 };
+
+export function getHighlightConfig() {
+  const cfg = envSettings.HIGHLIGHT_CONFIG;
+  return {
+    enabled: Boolean(cfg?.enabled),
+    projectId: cfg?.projectId ?? "1",
+    environment: cfg?.environment ?? "production",
+    backendUrl: cfg?.backendUrl,
+    otlpEndpoint: cfg?.otlpEndpoint,
+    propagateWsTraceContext: Boolean(cfg?.propagateWsTraceContext),
+  };
+}

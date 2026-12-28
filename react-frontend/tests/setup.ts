@@ -30,3 +30,15 @@ if (!globalThis.MediaStream) {
   }
   globalThis.MediaStream = FakeMediaStream as unknown as typeof MediaStream;
 }
+
+// Disable Highlight.io / OpenTelemetry initialization during Vitest runs
+window.HIGHLIGHT_CONFIG = {
+  enabled: false,
+  propagateWsTraceContext: false,
+};
+
+// Prevent highlight.run (@launchdarkly/o11y) from monkey-patching WebSocket or
+// fetch on module import, since @mswjs/interceptors makes WebSocket read-only.
+(window as any)._highlightWebSocketRequestCallback ??= () => null;
+(window as any)._highlightWebSocketEventCallback ??= () => null;
+(window as any)._highlightFetchPatch ??= window.fetch;

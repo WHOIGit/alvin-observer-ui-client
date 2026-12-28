@@ -22,3 +22,12 @@ window.STBD_RECORDER_VIDEO = "stbd_rec";
 window.PILOT_VIDEO = "pilot";
 window.PILOT_SMALL_VIDEO = "pilot_small";
 
+window.HIGHLIGHT_CONFIG = {
+  enabled: true,
+  projectId: "1",
+  environment: "production",
+  backendUrl: `https://${window.location.hostname}/gaslight/public`,
+  otlpEndpoint: `https://${window.location.hostname}/gaslight/otel`,
+  propagateWsTraceContext: false,
+};
+
