@@ -31,7 +31,6 @@ export default class WebRtcPlayer {
 
   webrtc = null;
   mediastream = null;
-  video = null;
 
   // Reconnection / status state. The peer connection has no retry of its own,
   // so an ICE drop (common on a flaky shipboard/sub link) would otherwise
@@ -47,13 +46,10 @@ export default class WebRtcPlayer {
   lastSample = null;
   stalledChecks = 0;
 
-  constructor(id, stream, channel, { onStatusChange = null } = {}) {
+  constructor(stream, channel, { onStatusChange = null } = {}) {
     this.server = WebRtcPlayer.server;
     this.protocol = WebRtcPlayer.protocol;
     this.urlTemplate = WebRtcPlayer.urlTemplate;
-    // The connection can be owned without a <video> element (the React
-    // components attach this.mediastream to their own elements).
-    this.video = id ? document.getElementById(id) : null;
     this.stream = stream;
     this.channel = channel;
     this.onStatusChange = onStatusChange;
@@ -62,12 +58,6 @@ export default class WebRtcPlayer {
     // peer connection and its tracks, but consumers that attached this stream
     // keep rendering without re-wiring.
     this.mediastream = new MediaStream();
-
-    if (this.video) {
-      this.video.srcObject = this.mediastream;
-      this.video.addEventListener("loadeddata", this.handleLoadedData);
-      this.video.addEventListener("error", this.handleVideoError);
-    }
 
     this.play();
   }
@@ -81,15 +71,6 @@ export default class WebRtcPlayer {
       } catch (_) {}
     }
   }
-
-  handleLoadedData = () => {
-    this.video?.play?.().catch(() => {});
-  };
-
-  handleVideoError = () => {
-    console.error("webRTC - video error", this.stream);
-    this.scheduleReconnect();
-  };
 
   handleConnectionStateChange = () => {
     if (!this.webrtc) return;
@@ -257,7 +238,6 @@ export default class WebRtcPlayer {
     );
 
     if (!this.mediastream) this.mediastream = new MediaStream();
-    if (this.video) this.video.srcObject = this.mediastream;
 
     this.webrtc = new RTCPeerConnection({
       iceServers: [],
@@ -381,11 +361,6 @@ export default class WebRtcPlayer {
       this.reconnectTimer = null;
     }
     this.teardownPeer();
-    if (this.video) {
-      this.video.removeEventListener("loadeddata", this.handleLoadedData);
-      this.video.removeEventListener("error", this.handleVideoError);
-      this.video.srcObject = null;
-    }
     this.mediastream = null;
     this.setStatus(PLAYER_STATUS.CLOSED);
   }

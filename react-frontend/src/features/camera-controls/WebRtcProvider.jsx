@@ -38,17 +38,12 @@ export function WebRtcProvider({ children }) {
   const acquire = useCallback((src) => {
     let entry = registry.current.get(src);
     if (!entry) {
-      const player = new WebRtcPlayer(
-        null /* no DOM element — connection only */,
-        src /* stream */,
-        "0" /* channel */,
-        {
-          onStatusChange: (status) =>
-            setStatuses((prev) =>
-              prev[src] === status ? prev : { ...prev, [src]: status }
-            ),
-        }
-      );
+      const player = new WebRtcPlayer(src, "0", {
+        onStatusChange: (status) =>
+          setStatuses((prev) =>
+            prev[src] === status ? prev : { ...prev, [src]: status }
+          ),
+      });
       entry = { player, stream: player.mediastream, refs: 0 };
       registry.current.set(src, entry);
     }

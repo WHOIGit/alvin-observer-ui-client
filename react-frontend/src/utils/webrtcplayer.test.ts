@@ -63,27 +63,11 @@ class FakeMediaStream {
   }
 }
 
-function fakeVideoElement() {
-  return {
-    id: "v",
-    srcObject: null,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    play: vi.fn().mockResolvedValue(undefined),
-  };
-}
-
-let videoEl: ReturnType<typeof fakeVideoElement>;
-
 beforeEach(() => {
   vi.useFakeTimers();
   FakeRTCPeerConnection.instances = [];
-  videoEl = fakeVideoElement();
   vi.stubGlobal("RTCPeerConnection", FakeRTCPeerConnection as any);
   vi.stubGlobal("MediaStream", FakeMediaStream as any);
-  vi.stubGlobal("document", {
-    getElementById: () => videoEl,
-  } as any);
 });
 
 afterEach(() => {
@@ -94,7 +78,7 @@ afterEach(() => {
 describe("WebRtcPlayer reconnection", () => {
   test("starts in connecting state and reports connected", () => {
     const statuses: string[] = [];
-    const player = new WebRtcPlayer("v", "stream", "0", {
+    const player = new WebRtcPlayer("stream", "0", {
       onStatusChange: (s) => statuses.push(s),
     });
 
@@ -105,7 +89,7 @@ describe("WebRtcPlayer reconnection", () => {
   });
 
   test("reconnects with a fresh peer connection when the link fails", () => {
-    const player = new WebRtcPlayer("v", "stream", "0");
+    const player = new WebRtcPlayer("stream", "0");
     expect(FakeRTCPeerConnection.instances).toHaveLength(1);
 
     FakeRTCPeerConnection.instances[0].setConnectionState("failed");
@@ -118,7 +102,7 @@ describe("WebRtcPlayer reconnection", () => {
   });
 
   test("does not stack multiple reconnect timers for one outage", () => {
-    const player = new WebRtcPlayer("v", "stream", "0");
+    const player = new WebRtcPlayer("stream", "0");
     const first = FakeRTCPeerConnection.instances[0];
 
     first.setConnectionState("failed");
@@ -132,7 +116,7 @@ describe("WebRtcPlayer reconnection", () => {
   });
 
   test("reconnects when media stalls despite a connected transport", async () => {
-    const player = new WebRtcPlayer("v", "stream", "0");
+    const player = new WebRtcPlayer("stream", "0");
     const pc = FakeRTCPeerConnection.instances[0];
     pc.setConnectionState("connected");
 
@@ -154,7 +138,7 @@ describe("WebRtcPlayer reconnection", () => {
   });
 
   test("a stream that receives bytes but no frames is not treated as stalled", async () => {
-    const player = new WebRtcPlayer("v", "stream", "0");
+    const player = new WebRtcPlayer("stream", "0");
     const pc = FakeRTCPeerConnection.instances[0];
     pc.setConnectionState("connected");
 
@@ -172,7 +156,7 @@ describe("WebRtcPlayer reconnection", () => {
   });
 
   test("close() stops further reconnection", () => {
-    const player = new WebRtcPlayer("v", "stream", "0");
+    const player = new WebRtcPlayer("stream", "0");
     const first = FakeRTCPeerConnection.instances[0];
 
     first.setConnectionState("failed");
