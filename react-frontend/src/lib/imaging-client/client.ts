@@ -281,11 +281,6 @@ export interface ImagingClient {
   // v1.5 REST
   restartEncoder(name: string): Promise<void>;
   rebootEncoder(name: string): Promise<void>;
-  /**
-   * Fire-and-forget restart of the imaging server host (the page's own
-   * host). Opaque no-cors request; resolves without a readable response.
-   */
-  restartServer(): Promise<void>;
 
   /**
    * Hard teardown of every connection this client owns, without the
@@ -967,13 +962,6 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
 
     rebootEncoder(name) {
       return encoderAction(name, "reboot");
-    },
-
-    async restartServer() {
-      await fetch(`https://${globalThis.location.hostname}/restart`, {
-        method: "GET",
-        mode: "no-cors",
-      });
     },
 
     close() {

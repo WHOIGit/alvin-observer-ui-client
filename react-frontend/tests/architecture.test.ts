@@ -47,10 +47,13 @@ test("app code imports only the library's public entry point", () => {
   );
 });
 
-// WebRTC video streaming is deliberately application-side: it talks to the
-// video server over WHEP/RTSPtoWeb, not the imaging-control protocol this
+// WebRTC video streaming (WHEP/RTSPtoWeb) and the host-level /restart service
+// talk to separate backend services, not the imaging-control protocol this
 // library owns.
-const NETWORK_PRIMITIVE_ALLOWLIST = new Set(["utils/webrtcplayer.js"]);
+const NETWORK_PRIMITIVE_ALLOWLIST = new Set([
+  "lib/restart-client.ts",
+  "utils/webrtcplayer.js",
+]);
 
 test("raw network primitives stay inside the library", () => {
   const found = offenders(
