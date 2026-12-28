@@ -3,8 +3,13 @@ import { useSelector } from "react-redux";
 import ReactNipple from "react-nipple";
 import makeStyles from '@mui/styles/makeStyles';
 import { Box, Typography } from "@mui/material";
+import { useGamepad } from "../../hooks/useGamepad";
 import { useObservedCamera } from "./ObservedCameraProvider";
 import { selectCamHeartbeatData } from "./cameraControlsSlice";
+import { nippleDataFromVector } from "./nippleData";
+
+const SIZE = 150;
+const THRESHOLD = 0.3;
 
 const useStyles = makeStyles((theme) => ({
   root: {
@@ -78,6 +83,7 @@ export default function Joystick() {
       direction: data.direction,
     };
     if (evt.type === "start") {
+      if (!camera) return;
       driveRef.current?.cancel();
       driveRef.current = camera.startPanTilt(move);
     } else if (evt.type === "move") {
@@ -88,36 +94,86 @@ export default function Joystick() {
     }
   };
 
+  // Drive the nipplejs knob so hardware input is visible on the virtual stick.
+  const zoneRef = useRef(null);
+
+  const nippleCenter = () => {
+    const back = zoneRef.current?.querySelector(".back");
+    if (!back) return { x: 0, y: 0 };
+    const r = back.getBoundingClientRect();
+    return {
+      x: r.left + r.width / 2 + window.scrollX,
+      y: r.top + r.height / 2 + window.scrollY,
+    };
+  };
+
+  const moveKnob = (vx, vy) => {
+    const front = zoneRef.current?.querySelector(".front");
+    if (!front) return;
+    front.style.transition = "none";
+    front.style.left = `${vx * (SIZE / 2)}px`;
+    front.style.top = `${vy * (SIZE / 2)}px`;
+  };
+
+  const restKnob = () => {
+    const front = zoneRef.current?.querySelector(".front");
+    if (!front) return;
+    front.style.left = "0px";
+    front.style.top = "0px";
+  };
+
+  const handleGamepad = (actionType) => (v) => {
+    // `end` always passes: it is what stops the active drive and sends the stop.
+    if (!isEnabled && actionType !== "end") return;
+    const data = nippleDataFromVector(v.x, v.y, SIZE, nippleCenter(), THRESHOLD);
+    // Route through the same builder as touch so the emitted payload is
+    // identical — the backend rejects any extra fields.
+    handleJoystickEvents({ type: actionType }, data);
+    if (actionType === "end") restKnob();
+    else moveKnob(v.x, v.y);
+  };
+
+  const { connected: gamepadConnected } = useGamepad({
+    onStart: handleGamepad("start"),
+    onMove: handleGamepad("move"),
+    onEnd: handleGamepad("end"),
+  });
+
   if (!showJoystick || !isEnabled) {
     return null;
   }
 
   return (
     <Box mt={3} className={classes.root}>
-      <ReactNipple
-        options={{
-          mode: "static",
-          size: 150,
-          position: { top: "50%", left: "50%" },
-          color: "#e1f5fe",
-          restOpacity: 0.8,
-          dynamicPage: true,
-          threshold: 0.3,
-        }}
-        style={{
-          position: "relative",
-          width: "100%",
-          height: 150,
-          // if you pass position: 'relative', you don't need to import the stylesheet
-        }}
-        onCreated={(manager) => {
-          managerRef.current = manager;
-        }}
-        onStart={(evt, data) => handleJoystickEvents(evt, data)}
-        onEnd={(evt, data) => handleJoystickEvents(evt, data)}
-        onMove={(evt, data) => handleJoystickEvents(evt, data)}
-      />
+      <Box ref={zoneRef}>
+        <ReactNipple
+          options={{
+            mode: "static",
+            size: SIZE,
+            position: { top: "50%", left: "50%" },
+            color: "#e1f5fe",
+            restOpacity: 0.8,
+            dynamicPage: true,
+            threshold: THRESHOLD,
+          }}
+          style={{
+            position: "relative",
+            width: "100%",
+            height: SIZE,
+            // if you pass position: 'relative', you don't need to import the stylesheet
+          }}
+          onCreated={(manager) => {
+            managerRef.current = manager;
+          }}
+          onStart={(evt, data) => handleJoystickEvents(evt, data)}
+          onEnd={(evt, data) => handleJoystickEvents(evt, data)}
+          onMove={(evt, data) => handleJoystickEvents(evt, data)}
+        />
+      </Box>
       <Typography variant="h6">P & T</Typography>
+      {gamepadConnected && (
+        <Typography variant="caption">🎮 Gamepad connected</Typography>
+      )}
     </Box>
   );
 }
