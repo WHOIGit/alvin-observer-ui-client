@@ -22,11 +22,10 @@ const RED_MAX = 0.85;
 const RED_MIN = 0.14;
 
 
-const useStyles = makeStyles(() => ({
+const useStyles = makeStyles((theme) => ({
   root: {
     // Lives inline at the far-right of the toolbar.
     position: "relative",
-    zIndex: 1300, // stay above the red wash (1299)
     flexShrink: 0,
     marginLeft: 12,
     width: 40,
@@ -45,6 +44,9 @@ const useStyles = makeStyles(() => ({
     display: "inline-flex",
     alignItems: "center",
     justifyContent: "center",
+  },
+  armed: {
+    zIndex: theme.zIndex.modal + 1,
   },
   img: {
     width: 24,
@@ -94,7 +96,7 @@ const useStyles = makeStyles(() => ({
     position: "fixed",
     inset: 0,
     background: BOMB_RED,
-    zIndex: 1299,
+    zIndex: theme.zIndex.modal - 1,
     pointerEvents: "none",
   },
   // Klaxon strobe — slow swell to peak, then an eased fade-out.
@@ -118,7 +120,7 @@ const useStyles = makeStyles(() => ({
   sparks: {
     position: "fixed",
     inset: 0,
-    zIndex: 1300,
+    zIndex: theme.zIndex.modal,
     pointerEvents: "none",
   },
   // "PRESS & HOLD" nudge shown after a tap/cancel.
@@ -126,7 +128,7 @@ const useStyles = makeStyles(() => ({
     position: "fixed",
     top: 64,
     right: 12,
-    zIndex: 1301,
+    zIndex: theme.zIndex.appBar,
     padding: "8px 14px",
     borderRadius: 6,
     background: "rgba(0, 0, 0, 0.85)",
@@ -153,6 +155,7 @@ export default function RestartButton() {
   const hintTimerRef = React.useRef(null);
   const sparkTimerRef = React.useRef(null);
   const releaseRef = React.useRef(null); // window release handler, while pressed
+  const buttonRef = React.useRef(null);
   const canvasRef = React.useRef(null);
 
   const clearRaf = React.useCallback(() => {
@@ -220,7 +223,9 @@ export default function RestartButton() {
 
   const start = React.useCallback(
     (e) => {
-      e.preventDefault();
+      if (e.type === "mousedown" && e.button !== 0) return;
+      if (e.touches && e.touches.length > 1) return;
+      if (e.cancelable) e.preventDefault();
       if (firedRef.current) return;
       clearRaf();
       detachRelease();
@@ -241,6 +246,16 @@ export default function RestartButton() {
     },
     [clearRaf, detachRelease, tick, release]
   );
+
+  // Attach touchstart non-passively so preventDefault() suppresses the
+  // synthetic mousedown/mouseup cycle on MobileSafari without triggering a
+  // passive-listener intervention warning.
+  React.useEffect(() => {
+    const el = buttonRef.current;
+    if (!el) return undefined;
+    el.addEventListener("touchstart", start, { passive: false });
+    return () => el.removeEventListener("touchstart", start);
+  }, [start]);
 
   React.useEffect(
     () => () => {
@@ -380,8 +395,8 @@ export default function RestartButton() {
   const redAlpha = Math.min(Math.max((progress - ARM_AT) / (STROBE_AT - ARM_AT), 0), 1);
 
   const btnClass = `${classes.root} restart-bomb-button${
-    shaking ? ` ${classes.shake}` : ""
-  }`;
+    armed ? ` ${classes.armed}` : ""
+  }${shaking ? ` ${classes.shake}` : ""}`;
 
   return (
     <>
@@ -402,13 +417,13 @@ export default function RestartButton() {
         PRESS &amp; HOLD
       </div>
       <button
+        ref={buttonRef}
         type="button"
         className={btnClass}
         style={shakeStyle}
         title="Hold 5s to restart"
         aria-label="Hold 5 seconds to restart"
         onMouseDown={start}
-        onTouchStart={start}
         onContextMenu={(e) => e.preventDefault()}
       >
         <div className={classes.fill} style={{ height: `${progress * 100}%` }} />
