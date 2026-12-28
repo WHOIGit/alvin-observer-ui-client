@@ -8,9 +8,11 @@ import VideocamOffIcon from "@mui/icons-material/VideocamOff";
 // local import
 import {
   selectActiveCameraConfig,
+  selectAllCameras,
   selectRecorderResponseError,
   selectRecorderHeartbeatData,
 } from "../camera-controls/cameraControlsSlice";
+import { getCameraConfigFromId } from "../../utils/getCamConfigFromId";
 
 const useStyles = makeStyles((theme) => ({
   headerRoot: {
@@ -41,6 +43,7 @@ export default function MiniVideoHeader({ videoType }) {
   const [isRecording, setIsRecording] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const activeCameraConfig = useSelector(selectActiveCameraConfig);
+  const allCameras = useSelector(selectAllCameras);
   const recorderResponseError = useSelector(selectRecorderResponseError);
   const recorderHeartbeatData = useSelector(selectRecorderHeartbeatData);
 
@@ -52,7 +55,13 @@ export default function MiniVideoHeader({ videoType }) {
 
   useEffect(() => {
     if (videoType === "REC" && recorderHeartbeatData) {
-      setCameraName(recorderHeartbeatData.camera);
+      // Legacy ICS reported the recorder source by display name (cam_name);
+      // changed to camera ID in suboptica commit ecf35f4.
+      const camConfig = getCameraConfigFromId(
+        recorderHeartbeatData.camera,
+        allCameras
+      );
+      setCameraName(camConfig?.cam_name ?? recorderHeartbeatData.camera);
       setIsRecording(recorderHeartbeatData.isRecording);
       // only check Recorder error status if RECORDER_HEARTBEAT recording status is false
       if (!recorderHeartbeatData.isRecording) {
@@ -68,6 +77,7 @@ export default function MiniVideoHeader({ videoType }) {
     }
   }, [
     recorderHeartbeatData,
+    allCameras,
     videoType,
     activeCameraConfig,
     recorderResponseError,

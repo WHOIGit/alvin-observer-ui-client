@@ -46,11 +46,13 @@ export default function RecordingStatusChip() {
         recordingCams.push(lastMessage.stbd_camera);
       }
 
-      if (recordingCams.includes(activeCameraConfig.cam_name)) {
-        setIsRecording(true);
-      } else {
-        setIsRecording(false);
-      }
+      // Legacy ICS reported recorder sources by display name (cam_name);
+      // changed to camera ID in suboptica commit ecf35f4.
+      const isActiveRecording =
+        recordingCams.includes(activeCameraConfig.camera) ||
+        (activeCameraConfig.cam_name !== undefined &&
+          recordingCams.includes(activeCameraConfig.cam_name));
+      setIsRecording(isActiveRecording);
     }
   }, [lastMessage, activeCameraConfig]);
   return (

@@ -7,11 +7,13 @@ import { useObservedCamera, useObservedStation } from "./ObservedCameraProvider"
 import { useRecordingStarted } from "../../hooks/useImagingClient";
 import {
   selectActiveCameraConfig,
+  selectAllCameras,
   selectCamHeartbeatData,
   selectRecordControlsEnabled,
   setRecorderError,
   setVideoSourceEnabled,
 } from "./cameraControlsSlice";
+import { getCameraConfigFromId } from "../../utils/getCamConfigFromId";
 
 const useStyles = makeStyles((theme) => ({
   ctrlButton: {
@@ -37,6 +39,7 @@ const useStyles = makeStyles((theme) => ({
 export default function CaptureButtons() {
   const classes = useStyles();
   const activeCamera = useSelector(selectActiveCameraConfig);
+  const allCameras = useSelector(selectAllCameras);
   const recordControlsEnabled = useSelector(selectRecordControlsEnabled);
   const camSettings = useSelector(selectCamHeartbeatData);
 
@@ -65,9 +68,19 @@ export default function CaptureButtons() {
 
   // The recorder confirms a record command by starting a new clip on the
   // requested camera (the library detects new clips from its heartbeat).
-  useRecordingStarted(station?.id, (camera) => {
+  useRecordingStarted(station?.id, (reportedCamera) => {
     const pending = pendingRecordRef.current;
-    if (!pending || camera !== pending.cameraName) return;
+    if (!pending) return;
+
+    // Ignore clips started on a different camera than the one this pending
+    // request asked to record. Legacy ICS reported the recorder source by
+    // display name (cam_name); changed to camera ID in suboptica commit ecf35f4.
+    const camConfig = getCameraConfigFromId(pending.cameraId, allCameras);
+    const matchesRequestedCamera =
+      reportedCamera === pending.cameraId ||
+      (camConfig !== undefined && reportedCamera === camConfig.cam_name);
+    if (!matchesRequestedCamera) return;
+
     clearTimeout(pending.timerId);
     pendingRecordRef.current = null;
     setLoading(false);
@@ -126,7 +139,7 @@ export default function CaptureButtons() {
       dispatch(setRecorderError(true));
       dispatch(setVideoSourceEnabled(true));
     }, 12000);
-    pendingRecordRef.current = { timerId, cameraName: activeCamera.cam_name };
+    pendingRecordRef.current = { timerId, cameraId: activeCamera.camera };
   };
 
   const handleImgCapture = () => {
