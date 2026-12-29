@@ -20,6 +20,10 @@ function getVitalsEndpoint() {
   return globalThis.WS_ENDPOINTS?.[VITALS_WS_APIVERSION] ?? null;
 }
 
+export function getVitalsRestUrl() {
+  return globalThis.VITALS_URL ?? VITALS_REST_URL ?? null;
+}
+
 function acquireVitalsSocket() {
   const endpoint = getVitalsEndpoint();
   if (!endpoint) return null;
@@ -82,9 +86,10 @@ export function subscribeHealthSnapshot(callback) {
   };
 }
 
-export async function fetchHealthSnapshot(baseUrl = VITALS_REST_URL) {
+export async function fetchHealthSnapshot(baseUrl = getVitalsRestUrl()) {
   if (!baseUrl) return null;
   const res = await fetch(`${baseUrl}/health`, {
+    cache: "no-store",
     headers: { Accept: "application/json" },
   });
   if (!res.ok) return null;

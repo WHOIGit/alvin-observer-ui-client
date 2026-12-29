@@ -104,7 +104,7 @@ test("fetchHealthSnapshot requests GET /health and returns null on non-OK", asyn
   });
   expect(fetchSpy).toHaveBeenCalledWith(
     "https://128.128.184.62/vitals/health",
-    { headers: { Accept: "application/json" } }
+    { cache: "no-store", headers: { Accept: "application/json" } }
   );
 
   expect(
