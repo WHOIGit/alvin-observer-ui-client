@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   STATUS,
   worstOf,
+  normalizeStatus,
   buildRowCatalog,
   groupPathsByStation,
   isFeedStale,
@@ -85,6 +86,20 @@ describe("formatAge", () => {
     expect(formatAge(new Date(now - 65000).toISOString(), now)).toBe("1m 5s ago");
     expect(formatAge(null, now)).toBe("never");
     expect(formatAge("not-a-date", now)).toBe("never");
+  });
+});
+
+describe("normalizeStatus", () => {
+  it("preserves valid schema statuses and degrades unrecognized values to unknown", () => {
+    expect(normalizeStatus("ok")).toBe("ok");
+    expect(normalizeStatus("warn")).toBe("warn");
+    expect(normalizeStatus("fault")).toBe("fault");
+    expect(normalizeStatus("unknown")).toBe("unknown");
+    expect(normalizeStatus("na")).toBe("na");
+    expect(normalizeStatus("degraded")).toBe("unknown");
+    expect(normalizeStatus(null)).toBe("unknown");
+    expect(normalizeStatus(undefined)).toBe("unknown");
+    expect(normalizeStatus("toString")).toBe("unknown");
   });
 });
 

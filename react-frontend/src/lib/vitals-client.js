@@ -24,6 +24,10 @@ export function getVitalsRestUrl() {
   return globalThis.VITALS_URL ?? VITALS_REST_URL ?? null;
 }
 
+export function isVitalsConfigured() {
+  return Boolean(getVitalsEndpoint() || getVitalsRestUrl());
+}
+
 function acquireVitalsSocket() {
   const endpoint = getVitalsEndpoint();
   if (!endpoint) return null;

@@ -6,6 +6,7 @@ type SnapshotHandler = (doc: unknown) => void;
 
 let socketListeners: Set<SnapshotHandler>;
 let fetchHealthImpl: () => Promise<unknown>;
+let configuredFlag: boolean;
 let restUrlValue: string | null;
 
 vi.mock("../../lib/vitals-client", () => ({
@@ -17,6 +18,7 @@ vi.mock("../../lib/vitals-client", () => ({
   },
   fetchHealthSnapshot: () => fetchHealthImpl(),
   getVitalsRestUrl: () => restUrlValue,
+  isVitalsConfigured: () => configuredFlag,
 }));
 
 import { HealthProvider, useHealthContext } from "./HealthContext";
@@ -53,6 +55,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-12-28T15:00:00Z"));
   socketListeners = new Set();
   fetchHealthImpl = async () => null;
+  configuredFlag = true;
   restUrlValue = "https://128.128.184.62/vitals";
 });
 
@@ -116,4 +119,43 @@ test("REST fallback returning an unchanged generated_at does not suppress stalen
   });
   expect(screen.getByTestId("overall-probe").textContent).toBe("ok");
   expect(screen.queryByText(/Health feed stale/i)).toBeNull();
+});
+
+test("unreachable alvin-vitals degrades overall to unknown after startup grace window and normalizes unknown status strings", async () => {
+  fetchHealthImpl = async () => null;
+  renderHealthView();
+
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  // During initial startup (< 15s), overall stays null so the SYSTEM tab does
+  // not flash an alarm before the first snapshot arrives.
+  expect(screen.getByTestId("overall-probe").textContent).toBe("null");
+  expect(screen.getByText("Waiting for system health feed…")).toBeTruthy();
+
+  act(() => {
+    vi.advanceTimersByTime(14_000);
+  });
+  expect(screen.getByTestId("overall-probe").textContent).toBe("null");
+
+  // Past 15s with no snapshot, overall degrades to "unknown" so SystemTabLabel
+  // lights the grey "?" badge instead of looking identical to OK.
+  act(() => {
+    vi.advanceTimersByTime(2_000);
+  });
+  expect(screen.getByTestId("overall-probe").textContent).toBe("unknown");
+  expect(
+    screen.getByText("Health feed unavailable — no data from alvin-vitals.")
+  ).toBeTruthy();
+
+  // An unrecognized overall string in a snapshot also normalizes to "unknown".
+  emitSocketSnapshot({
+    schema_version: 1,
+    generated_at: "2026-12-28T15:00:16Z",
+    overall: "unexpected_status",
+    services: [],
+    paths: [],
+  });
+  expect(screen.getByTestId("overall-probe").textContent).toBe("unknown");
 });

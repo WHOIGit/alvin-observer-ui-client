@@ -29,6 +29,12 @@ export function statusMeta(status) {
   return STATUS_META[status] || STATUS_META.unknown;
 }
 
+export function normalizeStatus(status) {
+  return Object.prototype.hasOwnProperty.call(STATUS_META, status)
+    ? status
+    : STATUS.UNKNOWN;
+}
+
 // Worst-of severity ranking: fault > warn > unknown > ok > na.
 const SEVERITY = { na: 0, ok: 1, unknown: 2, warn: 3, fault: 4 };
 

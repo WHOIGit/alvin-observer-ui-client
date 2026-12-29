@@ -6,14 +6,14 @@ import HealthMatrix from "./HealthMatrix";
 import ServicesGrid from "./ServicesGrid";
 import HealthDetailDrawer from "./HealthDetailDrawer";
 import { useHealthContext } from "./HealthContext";
-import { formatAge } from "./healthUi";
+import { STATUS, formatAge } from "./healthUi";
 import { MOCK_HEALTH } from "../../config";
 
 // System health view: station-grouped matrix + services grid + cell detail
 // drawer. The overall status lives on the SYSTEM tab; here "updated Xs ago"
 // rides in the services header and a stale feed greys everything.
 export default function SystemHealthPanel({ maxHeight = 520 }) {
-  const { document, now, stale } = useHealthContext();
+  const { document, now, stale, overall } = useHealthContext();
   const [selection, setSelection] = useState(null);
 
   // Fixture data suppresses both live sources and re-stamps its own timestamp,
@@ -48,7 +48,9 @@ export default function SystemHealthPanel({ maxHeight = 520 }) {
       <Box sx={{ p: 2 }}>
         {mockBanner}
         <Typography sx={{ color: "grey.400" }}>
-          Waiting for system health feed…
+          {overall === STATUS.UNKNOWN
+            ? "Health feed unavailable — no data from alvin-vitals."
+            : "Waiting for system health feed…"}
         </Typography>
       </Box>
     );

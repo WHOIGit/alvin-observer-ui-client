@@ -6,6 +6,7 @@ import { MOCK_HEALTH } from "../../config";
 import {
   fetchHealthSnapshot,
   getVitalsRestUrl,
+  isVitalsConfigured,
   subscribeHealthSnapshot,
 } from "../../lib/vitals-client";
 import HEALTH_FIXTURE from "./healthFixture";
@@ -24,6 +25,7 @@ export default function useHealthSnapshot() {
   const lastGeneratedAtRef = useRef(
     MOCK_HEALTH ? HEALTH_FIXTURE.generated_at : undefined
   );
+  const configured = MOCK_HEALTH || isVitalsConfigured();
 
   const store = useCallback((doc, viaSocket) => {
     if (!doc) return;
@@ -93,5 +95,5 @@ export default function useHealthSnapshot() {
     return () => window.clearInterval(id);
   }, [store]);
 
-  return { document, receivedAt };
+  return { document, receivedAt, configured };
 }
