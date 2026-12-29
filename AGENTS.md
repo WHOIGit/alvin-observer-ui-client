@@ -36,7 +36,7 @@ Run locally with `npm run test` from `react-frontend/`.
 
 ## Commit & Pull Request Guidelines
 Recent history uses short, imperative summaries (e.g., “Add …”, “Adopt …”).
-- Use a concise subject line; include context in the body if needed.
+- Write commit messages as a single concise, imperative line (no multi-line commit bodies), with each commit scoped to one logical, independent change.
 - PRs should describe the UI/behavior change, link issues if relevant, and include screenshots/GIFs for visual updates.
 
 ## Configuration Notes
@@ -44,9 +44,9 @@ Runtime config is injected via `react-frontend/public/configEnv.js` and producti
 
 ## Observability
 Frontend telemetry uses `highlight.run` and `@opentelemetry/api`, proxied same-origin through `/gaslight/` for air-gapped operation.
-- **Instrument at boundaries, not in UI controls**: DOM replay and OTel auto-instrumentation already record clicks and `fetch` calls. Place manual instrumentation in I/O and lifecycle layers (`src/lib/imaging-client/`, `src/utils/webrtcplayer.js`, `WebRtcProvider.jsx`, `src/features/listeners/`), not as click breadcrumbs in control components.
-- **Attribution**: Spread `getObservabilityAttributes()` (`alvin.station`, `alvin.dive`, `alvin.cruise`) onto new manual spans and `H.track` / `H.consumeError` payloads. Update `HighlightIdentityListener` and `observability-context.ts` if session identity fields change.
-- **Discrete commands & REST actions**: Wrap new `imaging-client` operations in `H.startSpan`, set `SpanStatusCode.ERROR` and call `H.consumeError` on failure, and treat `AbortError`s as aborted rather than errors.
+- **Instrument at boundaries, not in UI controls**: DOM replay and OTel auto-instrumentation already record clicks and `fetch` calls. Place manual instrumentation in I/O and lifecycle layers (`src/lib/`, `src/utils/webrtcplayer.js`, `WebRtcProvider.jsx`, `src/features/listeners/`), not as click breadcrumbs in control components.
+- **Attribution**: Spread `getObservabilityAttributes()` (`alvin.station`, `alvin.dive`, `alvin.cruise`) onto new manual spans and `H.track` / `H.consumeError` payloads. Update `HighlightIdentityListener` and `src/lib/observability-context.ts` if session identity fields change.
+- **Discrete commands & REST actions**: Wrap new client operations in `H.startSpan`, set `SpanStatusCode.ERROR` and call `H.consumeError` on failure, and treat `AbortError`s as aborted rather than errors.
 - **Continuous controls**: Emit one parent span per gesture (`imaging.gesture.<name>`) with aggregate counters (`tick_count`, `error_count`)—never a sub-span per tick.
 - **Outages, errors, and page lifecycle**: Record transport drops with `H.startManualSpan` (`<transport>.outage`) using explicit `Date.now()` `startTime`/`endTime`, close open manual spans in a capture-phase `pagehide` (`!event.persisted`) handler before OTel flushes, and report non-bubbling DOM/transport errors via `H.consumeError` (throttled when retryable) rather than `console.error`.
 - **MobileSafari clocks & iframes**: Detect hardware sleep via wall-clock minus `performance.now()` drift—not raw timer gaps, since MobileSafari freezes timers in awake hidden tabs. Keep third-party iframes (`Sealog`) marked with `highlight-block`.
