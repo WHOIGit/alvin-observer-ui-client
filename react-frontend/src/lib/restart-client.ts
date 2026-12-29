@@ -6,15 +6,16 @@
  */
 
 /**
- * Trigger a fire-and-forget restart of the imaging server on the current host
- * (or `hostname` when overridden). The request is opaque (`no-cors`) and
- * resolves without a readable response.
+ * Trigger a restart of the imaging server on the current host (or `hostname`
+ * when overridden).
  */
 export async function restartServer(
   hostname: string = globalThis.location.hostname
 ): Promise<void> {
-  await fetch(`https://${hostname}/restart`, {
-    method: "GET",
-    mode: "no-cors",
+  const response = await fetch(`https://${hostname}/restart`, {
+    method: "POST",
   });
+  if (!response.ok) {
+    throw new Error(`Restart failed: HTTP ${response.status}`);
+  }
 }
