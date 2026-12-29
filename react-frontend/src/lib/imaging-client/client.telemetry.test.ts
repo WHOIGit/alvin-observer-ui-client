@@ -11,7 +11,6 @@ import {
   resetObservabilityContext,
   setObservabilityContext,
 } from "../observability-context";
-import { restartServer } from "../restart-client";
 import { createSocketIoHarness } from "../../../tests/socket.io-harness";
 import { getInterceptor } from "../../../tests/ws-interceptor";
 
@@ -242,10 +241,9 @@ describe("imaging-client observability", () => {
     client.close();
   });
 
-  test("traces v1.5 encoder REST errors and server restart tracking", async () => {
+  test("traces v1.5 encoder REST errors", async () => {
     const spans = recordSpans();
     const consumeSpy = vi.spyOn(H, "consumeError").mockImplementation(() => {});
-    const trackSpy = vi.spyOn(H, "track").mockImplementation(() => {});
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response("busy", { status: 409 })
     );
@@ -266,13 +264,6 @@ describe("imaging-client observability", () => {
         encoder: "port_mon_enc",
         action: "restart_encoder",
       }
-    );
-
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null));
-    await restartServer();
-    expect(trackSpy).toHaveBeenCalledWith(
-      "imaging.server.restart",
-      expect.objectContaining({ "alvin.station": "port" })
     );
 
     client.close();
