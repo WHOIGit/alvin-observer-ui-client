@@ -188,11 +188,14 @@ export default function HealthMatrix({ paths = [], stale = false, onSelect }) {
                       <Box
                         role="button"
                         tabIndex={0}
-                        onClick={() => onSelect && onSelect({ path: p, check })}
+                        onClick={() =>
+                          onSelect && onSelect({ pathId: p.id, checkId: check.id })
+                        }
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
-                            onSelect && onSelect({ path: p, check });
+                            onSelect &&
+                              onSelect({ pathId: p.id, checkId: check.id });
                           }
                         }}
                         title={check.detail || check.label}

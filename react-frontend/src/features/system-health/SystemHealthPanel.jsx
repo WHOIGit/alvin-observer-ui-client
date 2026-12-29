@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
@@ -9,12 +9,38 @@ import { useHealthContext } from "./HealthContext";
 import { STATUS, formatAge } from "./healthUi";
 import { MOCK_HEALTH } from "../../config";
 
+function resolveSelection(document, selection) {
+  if (!document || !selection) return null;
+  if (selection.serviceId) {
+    const service = (document.services || []).find(
+      (s) => s.id === selection.serviceId
+    );
+    return service ? { service } : null;
+  }
+  if (selection.pathId && selection.checkId) {
+    const path = (document.paths || []).find((p) => p.id === selection.pathId);
+    const check = (path?.checks || []).find((c) => c.id === selection.checkId);
+    return path && check ? { path, check } : null;
+  }
+  return null;
+}
+
 // System health view: station-grouped matrix + services grid + cell detail
 // drawer. The overall status lives on the SYSTEM tab; here "updated Xs ago"
 // rides in the services header and a stale feed greys everything.
 export default function SystemHealthPanel({ maxHeight = 520 }) {
   const { document, receivedAt, now, stale, overall } = useHealthContext();
   const [selection, setSelection] = useState(null);
+  const resolvedSelection = useMemo(
+    () => resolveSelection(document, selection),
+    [document, selection]
+  );
+
+  useEffect(() => {
+    if (document && selection && !resolvedSelection) {
+      setSelection(null);
+    }
+  }, [document, selection, resolvedSelection]);
 
   // Fixture data suppresses both live sources and re-stamps its own timestamp,
   // so nothing else on this view can give it away. Say it plainly.
@@ -109,7 +135,7 @@ export default function SystemHealthPanel({ maxHeight = 520 }) {
       </Box>
 
       <HealthDetailDrawer
-        selection={selection}
+        selection={resolvedSelection}
         generatedAt={document.generated_at}
         receivedAt={receivedAt}
         stale={stale}

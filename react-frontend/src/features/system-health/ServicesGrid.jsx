@@ -48,11 +48,11 @@ export default function ServicesGrid({ services = [], stale = false, onSelect, h
               key={svc.id}
               role="button"
               tabIndex={0}
-              onClick={() => onSelect && onSelect({ service: svc })}
+              onClick={() => onSelect && onSelect({ serviceId: svc.id })}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
-                  onSelect && onSelect({ service: svc });
+                  onSelect && onSelect({ serviceId: svc.id });
                 }
               }}
               sx={{

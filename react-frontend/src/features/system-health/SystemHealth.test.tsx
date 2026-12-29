@@ -224,3 +224,85 @@ test("computes feed and drawer check ages accurately when iPad and server clocks
   expect(screen.getByText("updated 0s ago")).toBeTruthy();
   expect(screen.getByText("2s ago")).toBeTruthy();
 });
+
+test("HealthDetailDrawer resolves live check and service updates by ID while open", () => {
+  renderHealthView();
+
+  emitSocketSnapshot({
+    schema_version: 1,
+    generated_at: "2026-12-28T15:00:00Z",
+    overall: "fault",
+    services: [],
+    paths: [
+      {
+        id: "port_prores_rec",
+        label: "port ProRes",
+        kind: "recorder",
+        station: "port",
+        in_use: true,
+        rollup: "fault",
+        endpoint: { host: "10.0.0.12", port: 9993, proto: "tcp" },
+        checks: [
+          {
+            id: "free_space",
+            label: "free space",
+            status: "fault",
+            checked_at: "2026-12-28T14:59:50Z", // 10s old at generation
+            detail: "2% free",
+            value: 2,
+            remediation: "swap SSD",
+          },
+        ],
+      },
+    ],
+  });
+
+  // Click the matrix cell to open HealthDetailDrawer.
+  act(() => {
+    fireEvent.click(screen.getByTitle("2% free"));
+  });
+
+  expect(screen.getByText("2% free")).toBeTruthy();
+  expect(screen.getByText("swap SSD")).toBeTruthy();
+  expect(screen.getByText("10s ago")).toBeTruthy();
+
+  // 2s later, a fresh snapshot arrives where the check recovered and was
+  // re-probed 1s before generation.
+  act(() => {
+    vi.advanceTimersByTime(2_000);
+  });
+  emitSocketSnapshot({
+    schema_version: 1,
+    generated_at: "2026-12-28T15:00:02Z",
+    overall: "ok",
+    services: [],
+    paths: [
+      {
+        id: "port_prores_rec",
+        label: "port ProRes",
+        kind: "recorder",
+        station: "port",
+        in_use: true,
+        rollup: "ok",
+        endpoint: { host: "10.0.0.12", port: 9993, proto: "tcp" },
+        checks: [
+          {
+            id: "free_space",
+            label: "free space",
+            status: "ok",
+            checked_at: "2026-12-28T15:00:01Z", // 1s old at generation
+            detail: "94% free",
+            value: 94,
+            remediation: null,
+          },
+        ],
+      },
+    ],
+  });
+
+  // Drawer updates live in place instead of staying frozen on the click-time object.
+  expect(screen.getByText("94% free")).toBeTruthy();
+  expect(screen.queryByText("2% free")).toBeNull();
+  expect(screen.queryByText("swap SSD")).toBeNull();
+  expect(screen.getByText("1s ago")).toBeTruthy();
+});
