@@ -260,7 +260,12 @@ describe("imaging-client observability", () => {
     expect(consumeSpy).toHaveBeenCalledWith(
       expect.any(Error),
       "Encoder restart_encoder failed",
-      { encoder: "port_mon_enc", action: "restart_encoder" }
+      {
+        "alvin.station": "port",
+        "alvin.dive": "AL5393",
+        encoder: "port_mon_enc",
+        action: "restart_encoder",
+      }
     );
 
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null));

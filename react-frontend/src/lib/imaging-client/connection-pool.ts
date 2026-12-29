@@ -130,7 +130,11 @@ export function createConnectionPool(getEndpoints: () => WsEndpoints): Connectio
         const now = Date.now();
         if (now - lastErrorAt >= CONNECT_ERROR_THROTTLE_MS) {
           lastErrorAt = now;
-          H.consumeError(error, "Socket.IO connect_error", { namespace, apiVersion });
+          H.consumeError(error, "Socket.IO connect_error", {
+            ...getObservabilityAttributes(),
+            namespace,
+            apiVersion,
+          });
         }
       });
 

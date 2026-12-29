@@ -416,6 +416,7 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
         });
         const attrs = getObservabilityAttributes(stationRole);
         H.consumeError(failedError, "Camera command failed", {
+          ...attrs,
           eventId: failedError.result.eventId,
           kind: String(failedError.result.kind ?? ""),
           action: String(failedError.result.payload.action?.name ?? ""),
@@ -1228,7 +1229,11 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
           const error = err instanceof Error ? err : new Error(String(err));
           span?.recordException(error);
           span?.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
-          H.consumeError(error, `Encoder ${action} failed`, { encoder: name, action });
+          H.consumeError(error, `Encoder ${action} failed`, {
+            ...getObservabilityAttributes(),
+            encoder: name,
+            action,
+          });
           throw error;
         }
       }

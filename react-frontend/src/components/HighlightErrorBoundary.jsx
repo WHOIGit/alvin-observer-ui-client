@@ -1,6 +1,7 @@
 import React from "react";
 import { Box, Button, Typography } from "@mui/material";
 import { H } from "highlight.run";
+import { getObservabilityAttributes } from "../lib/observability-context";
 
 export default class HighlightErrorBoundary extends React.Component {
   state = { hasError: false, error: null };
@@ -13,7 +14,10 @@ export default class HighlightErrorBoundary extends React.Component {
     H.consumeError(
       error instanceof Error ? error : new Error(String(error)),
       "React ErrorBoundary",
-      { componentStack: info?.componentStack ?? "" }
+      {
+        ...getObservabilityAttributes(),
+        componentStack: info?.componentStack ?? "",
+      }
     );
   }
 
@@ -48,7 +52,7 @@ export default class HighlightErrorBoundary extends React.Component {
       >
         <Box>
           <Typography variant="subtitle2">
-            Camera controls encountered an error
+            {this.props.title ?? "UI encountered an error"}
           </Typography>
           <Typography variant="body2" sx={{ color: "#ccc" }}>
             {message}
