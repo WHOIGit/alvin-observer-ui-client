@@ -10,11 +10,21 @@ import type { Socket } from "socket.io-client";
 import { H } from "highlight.run";
 import { SpanStatusCode } from "@opentelemetry/api";
 import type { Span } from "@opentelemetry/api";
-import { getObservabilityAttributes } from "../observability-context";
+import {
+  getObservabilityAttributes,
+  getObservabilitySessionId,
+} from "../observability-context";
 import { EVENTS } from "./protocol";
 import type { WsEndpoints } from "./types";
 
 const CONNECT_ERROR_THROTTLE_MS = 10_000;
+
+export function shouldPropagateWsTraceContext(): boolean {
+  return (
+    (globalThis as { HIGHLIGHT_CONFIG?: { propagateWsTraceContext?: boolean } })
+      .HIGHLIGHT_CONFIG?.propagateWsTraceContext !== false
+  );
+}
 
 interface PoolEntry {
   socket: Socket;
@@ -60,6 +70,12 @@ export function createConnectionPool(getEndpoints: () => WsEndpoints): Connectio
       const socket = socketIOClient(endpoint.server + namespace, {
         path: endpoint.path + "socket.io",
         transports: ["websocket"],
+        auth: (cb) => {
+          const sid = shouldPropagateWsTraceContext()
+            ? getObservabilitySessionId()
+            : null;
+          cb(sid ? { highlightSessionId: sid } : {});
+        },
       });
 
       let outageSpan: Span | null = null;

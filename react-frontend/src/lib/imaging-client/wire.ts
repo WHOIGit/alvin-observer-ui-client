@@ -167,6 +167,8 @@ export interface CameraCommandPayload {
   observerSideOverride?: "port" | "stbd";
   /** Previously recorded camera, sent with record-source commands. */
   oldCamera?: string | null;
+  /** Optional OpenTelemetry trace context carrier (`traceparent`, `tracestate`, `baggage`). */
+  _trace?: Record<string, string>;
   [key: string]: unknown;
 }
 

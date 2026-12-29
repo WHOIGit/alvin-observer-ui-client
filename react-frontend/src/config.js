@@ -49,6 +49,6 @@ export function getHighlightConfig() {
     environment: cfg?.environment ?? "production",
     backendUrl: cfg?.backendUrl,
     otlpEndpoint: cfg?.otlpEndpoint,
-    propagateWsTraceContext: Boolean(cfg?.propagateWsTraceContext),
+    propagateWsTraceContext: cfg?.propagateWsTraceContext ?? true,
   };
 }

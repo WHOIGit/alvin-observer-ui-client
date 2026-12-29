@@ -1,5 +1,6 @@
 import { H } from "highlight.run";
-import { SpanStatusCode, propagation } from "@opentelemetry/api";
+import { SpanStatusCode, context, propagation } from "@opentelemetry/api";
+import { toSocketIo } from "@mswjs/socket.io-binding";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   EXPOSURE_MODES,
@@ -12,7 +13,7 @@ import {
   setObservabilityContext,
 } from "../observability-context";
 import { createSocketIoHarness } from "../../../tests/socket.io-harness";
-import { getInterceptor } from "../../../tests/ws-interceptor";
+import { getInterceptor, resetInterceptor } from "../../../tests/ws-interceptor";
 
 interface RecordedSpan {
   name: string;
@@ -88,6 +89,7 @@ describe("imaging-client observability", () => {
 
   afterEach(() => {
     resetObservabilityContext();
+    resetInterceptor();
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -97,8 +99,10 @@ describe("imaging-client observability", () => {
     const consumeSpy = vi.spyOn(H, "consumeError").mockImplementation(() => {});
     const injectSpy = vi
       .spyOn(propagation, "inject")
-      .mockImplementation((_ctx, carrier: any) => {
+      .mockImplementation((ctx, carrier: any) => {
         carrier.traceparent = "00-1234-5678-01";
+        const sid = propagation.getBaggage(ctx)?.getEntry("highlight.session_id")?.value;
+        if (sid) carrier.baggage = `highlight.session_id=${sid}`;
       });
 
     let expectCmd!: () => Promise<any>;
@@ -110,13 +114,14 @@ describe("imaging-client observability", () => {
     const release = client.station(STATIONS.PORT).acquire();
     await h.connected;
 
-    // 1. OK command (traceparent disabled by default)
+    // 1. OK command (_trace disabled when propagateWsTraceContext is false)
     const p1 = expectCmd();
     const cmd1 = client
       .station(STATIONS.PORT)
       .camera("port_brow_4k")
       .setExposureMode(EXPOSURE_MODES.MANUAL);
     const wire1 = (await p1).args[0];
+    expect(wire1).not.toHaveProperty("_trace");
     expect(wire1).not.toHaveProperty("traceparent");
     h.emit({ event: "newCameraCommand", namespace: "/port" } as any, {
       eventId: cmd1.eventId,
@@ -139,8 +144,8 @@ describe("imaging-client observability", () => {
     });
 
     // 2. ERR receipt reports H.consumeError even on unawaited fire-and-forget call
-    //    + delegated pilot command tags actor vs target station + traceparent enabled
-    setObservabilityContext({ station: "pilot" });
+    //    + delegated pilot command tags actor vs target station + traceparent/baggage enabled
+    setObservabilityContext({ station: "pilot", sessionId: "sess-pilot-42" });
     (window as any).HIGHLIGHT_CONFIG.propagateWsTraceContext = true;
     const pilot = client.station(STATIONS.PILOT);
     await new Promise<void>((resolve) => {
@@ -157,7 +162,11 @@ describe("imaging-client observability", () => {
     const p2 = expectCmd();
     const cmd2 = pilot.record("port_brow_4k", { as: STATIONS.PORT });
     const wire2 = (await p2).args[0];
-    expect(wire2.traceparent).toBe("00-1234-5678-01");
+    expect(wire2._trace).toEqual({
+      traceparent: "00-1234-5678-01",
+      baggage: "highlight.session_id=sess-pilot-42",
+    });
+    expect(wire2).not.toHaveProperty("traceparent");
     expect(injectSpy).toHaveBeenCalled();
 
     h.emit({ event: "newCameraCommand", namespace: "/pilot" } as any, {
@@ -311,5 +320,114 @@ describe("imaging-client observability", () => {
 
     unsub();
     client.close();
+  });
+
+  test("injects _trace carrier across discrete commands and continuous gestures", () => {
+    vi.useFakeTimers();
+    recordSpans();
+    setObservabilityContext({ sessionId: "sess-gesture-99" });
+    (window as any).HIGHLIGHT_CONFIG.propagateWsTraceContext = true;
+
+    const injected: Array<{ sessionId?: string; carrier: Record<string, unknown> }> = [];
+    vi.spyOn(propagation, "inject").mockImplementation((ctx, carrier: any) => {
+      const sid = propagation.getBaggage(ctx)?.getEntry("highlight.session_id")?.value;
+      carrier.traceparent = "00-aaaa-bbbb-01";
+      if (sid) carrier.baggage = `highlight.session_id=${sid}`;
+      injected.push({ sessionId: sid, carrier });
+    });
+
+    const client = createImagingClient();
+    const cam = client.station(STATIONS.PORT).camera("port_patz");
+
+    const discrete = cam.setIso("800");
+    expect(discrete.payload._trace).toEqual({
+      traceparent: "00-aaaa-bbbb-01",
+      baggage: "highlight.session_id=sess-gesture-99",
+    });
+
+    const pt = cam.startPanTilt({ actionType: "start", position: { x: 1, y: 2 } });
+    vi.advanceTimersByTime(100);
+    pt.end({ actionType: "end", position: { x: 1, y: 2 } });
+
+    const drive = cam.drive("zoom");
+    const zoomCmd = drive.move(ZOOM_CONTROLS.TELEPHOTO_CONTINUOUS, 2);
+    drive.stop();
+    vi.advanceTimersByTime(20);
+
+    expect(zoomCmd.payload._trace).toEqual({
+      traceparent: "00-aaaa-bbbb-01",
+      baggage: "highlight.session_id=sess-gesture-99",
+    });
+    expect(injected.length).toBe(6);
+    expect(injected.every((item) => item.sessionId === "sess-gesture-99")).toBe(true);
+
+    // Pre-existing highlight.session_id baggage is preserved rather than overwritten.
+    const preCtx = propagation.setBaggage(
+      context.active(),
+      propagation.createBaggage({
+        "highlight.session_id": { value: "sess-existing" },
+      })
+    );
+    const activeSpy = vi.spyOn(context, "active").mockReturnValue(preCtx);
+    try {
+      const cmd = cam.setShutter("1/125");
+      expect(cmd.payload._trace?.baggage).toBe("highlight.session_id=sess-existing");
+    } finally {
+      activeSpy.mockRestore();
+    }
+
+    client.close();
+  });
+
+  test("passes highlightSessionId via Socket.IO auth callback only when propagation and sessionId are active", async () => {
+    const seenAuth: Array<Record<string, unknown>> = [];
+    getInterceptor().on("connection", (conn: any) => {
+      const io = toSocketIo(conn);
+      io.setAuthorizer((_nsp, auth) => {
+        seenAuth.push(auth);
+        return true;
+      });
+    });
+
+    // 1. Enabled + sessionId present -> sends highlightSessionId
+    setObservabilityContext({ sessionId: "sess-ws-1" });
+    (window as any).HIGHLIGHT_CONFIG.propagateWsTraceContext = true;
+    const client1 = createImagingClient();
+    const statuses1: string[] = [];
+    const unsub1 = client1
+      .station(STATIONS.PORT)
+      .onConnectionStatus(({ status }) => statuses1.push(status));
+    await vi.waitFor(() => expect(statuses1).toEqual(["connected"]));
+    unsub1();
+    client1.close();
+
+    // 2. Disabled propagation -> sends empty auth even with sessionId set
+    (window as any).HIGHLIGHT_CONFIG.propagateWsTraceContext = false;
+    const client2 = createImagingClient();
+    const statuses2: string[] = [];
+    const unsub2 = client2
+      .station(STATIONS.STARBOARD)
+      .onConnectionStatus(({ status }) => statuses2.push(status));
+    await vi.waitFor(() => expect(statuses2).toEqual(["connected"]));
+    unsub2();
+    client2.close();
+
+    // 3. Enabled propagation + no sessionId -> sends empty auth
+    resetObservabilityContext();
+    (window as any).HIGHLIGHT_CONFIG.propagateWsTraceContext = true;
+    const client3 = createImagingClient();
+    const statuses3: string[] = [];
+    const unsub3 = client3
+      .station(STATIONS.PILOT)
+      .onConnectionStatus(({ status }) => statuses3.push(status));
+    await vi.waitFor(() => expect(statuses3).toEqual(["connected"]));
+    unsub3();
+    client3.close();
+
+    expect(seenAuth).toEqual([
+      { highlightSessionId: "sess-ws-1" },
+      {},
+      {},
+    ]);
   });
 });

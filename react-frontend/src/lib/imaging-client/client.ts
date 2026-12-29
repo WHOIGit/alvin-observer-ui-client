@@ -15,8 +15,14 @@ import type { Socket } from "socket.io-client";
 import { H } from "highlight.run";
 import { SpanStatusCode, context, propagation } from "@opentelemetry/api";
 import type { Context, Span } from "@opentelemetry/api";
-import { getObservabilityAttributes } from "../observability-context";
-import { createConnectionPool } from "./connection-pool";
+import {
+  getObservabilityAttributes,
+  getObservabilitySessionId,
+} from "../observability-context";
+import {
+  createConnectionPool,
+  shouldPropagateWsTraceContext,
+} from "./connection-pool";
 import type { ConnectionPool } from "./connection-pool";
 import {
   ACTIONS,
@@ -43,6 +49,7 @@ import type {
 import type {
   CameraArrayEntry,
   CameraCommandBody,
+  CameraCommandPayload,
   CommandReceipt,
 } from "./wire";
 import {
@@ -302,10 +309,26 @@ function defaultEndpoints(): WsEndpoints {
   return (globalThis as { WS_ENDPOINTS?: WsEndpoints }).WS_ENDPOINTS as WsEndpoints;
 }
 
-function shouldPropagateWsTraceContext(): boolean {
-  return (
-    globalThis as { HIGHLIGHT_CONFIG?: { propagateWsTraceContext?: boolean } }
-  ).HIGHLIGHT_CONFIG?.propagateWsTraceContext === true;
+function injectTraceContext(ctx: Context, payload: CameraCommandPayload): void {
+  let targetCtx = ctx;
+  const sessionId = getObservabilitySessionId();
+  if (sessionId) {
+    const existing = propagation.getBaggage(targetCtx);
+    if (!existing?.getEntry("highlight.session_id")) {
+      targetCtx = propagation.setBaggage(
+        targetCtx,
+        (existing ?? propagation.createBaggage()).setEntry(
+          "highlight.session_id",
+          { value: sessionId }
+        )
+      );
+    }
+  }
+  const carrier: Record<string, string> = {};
+  propagation.inject(targetCtx, carrier);
+  if (Object.keys(carrier).length > 0) {
+    payload._trace = carrier;
+  }
 }
 
 /**
@@ -617,12 +640,12 @@ export function createImagingClient(options: ImagingClientOptions = {}): Imaging
           (s) => {
             span = s;
             if (shouldPropagateWsTraceContext()) {
-              propagation.inject(context.active(), payload);
+              injectTraceContext(context.active(), payload);
             }
           }
         );
       } else if (shouldPropagateWsTraceContext()) {
-        propagation.inject(gesture.parentContext, payload);
+        injectTraceContext(gesture.parentContext, payload);
       }
 
       let resolve!: (result: CommandResult) => void;

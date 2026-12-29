@@ -2,6 +2,7 @@ export interface ObservabilityContext {
   station?: string | null;
   dive?: string | null;
   cruise?: string | null;
+  sessionId?: string | null;
 }
 
 let current: ObservabilityContext = {};
@@ -21,6 +22,10 @@ export function setObservabilityContext(next: ObservabilityContext): void {
 
 export function resetObservabilityContext(): void {
   current = {};
+}
+
+export function getObservabilitySessionId(): string | null {
+  return current.sessionId || null;
 }
 
 export function getObservabilityAttributes(
