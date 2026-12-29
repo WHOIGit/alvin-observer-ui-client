@@ -7,6 +7,7 @@ import {
   groupPathsByStation,
   isFeedStale,
   formatAge,
+  formatCheckAge,
 } from "./healthUi";
 
 describe("worstOf", () => {
@@ -80,12 +81,36 @@ describe("isFeedStale", () => {
 });
 
 describe("formatAge", () => {
-  it("formats seconds and minutes, guards bad input", () => {
+  it("formats seconds and minutes from ISO or numeric epoch, guards bad input", () => {
     const now = 60000;
     expect(formatAge(new Date(now - 5000).toISOString(), now)).toBe("5s ago");
+    expect(formatAge(now - 5000, now)).toBe("5s ago");
     expect(formatAge(new Date(now - 65000).toISOString(), now)).toBe("1m 5s ago");
+    expect(formatAge(now - 65000, now)).toBe("1m 5s ago");
     expect(formatAge(null, now)).toBe("never");
     expect(formatAge("not-a-date", now)).toBe("never");
+  });
+});
+
+describe("formatCheckAge", () => {
+  it("computes probe age without assuming synced client and server clocks", () => {
+    // Server clock is 15:00:00Z; probe ran 7s earlier at 14:59:53Z.
+    const checkedAt = "2026-12-28T14:59:53Z";
+    const generatedAt = "2026-12-28T15:00:00Z";
+
+    // iPad clock lags server by 10 minutes (14:50:00Z on arrival, +4s now).
+    const lagReceivedAt = new Date("2026-12-28T14:50:00Z").getTime();
+    const lagNow = lagReceivedAt + 4000;
+    expect(formatCheckAge(checkedAt, generatedAt, lagReceivedAt, lagNow)).toBe(
+      "11s ago"
+    );
+
+    // iPad clock leads server by 10 minutes (15:10:00Z on arrival, +4s now).
+    const leadReceivedAt = new Date("2026-12-28T15:10:00Z").getTime();
+    const leadNow = leadReceivedAt + 4000;
+    expect(
+      formatCheckAge(checkedAt, generatedAt, leadReceivedAt, leadNow)
+    ).toBe("11s ago");
   });
 });
 

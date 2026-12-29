@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import React from "react";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 type SnapshotHandler = (doc: unknown) => void;
 
@@ -158,4 +158,69 @@ test("unreachable alvin-vitals degrades overall to unknown after startup grace w
     paths: [],
   });
   expect(screen.getByTestId("overall-probe").textContent).toBe("unknown");
+});
+
+test("computes feed and drawer check ages accurately when iPad and server clocks are unsynchronized", () => {
+  // iPad clock lags AIS server clock by 10 minutes (iPad = 14:50:00Z, server = 15:00:00Z).
+  vi.setSystemTime(new Date("2026-12-28T14:50:00Z"));
+  renderHealthView();
+
+  emitSocketSnapshot({
+    schema_version: 1,
+    generated_at: "2026-12-28T15:00:00Z",
+    overall: "warn",
+    services: [
+      {
+        id: "host-disk",
+        label: "/data RAID0",
+        status: "warn",
+        checked_at: "2026-12-28T14:59:53Z", // 7s before server generated_at
+        detail: "81% full",
+      },
+    ],
+    paths: [],
+  });
+
+  expect(screen.getByText("updated 0s ago")).toBeTruthy();
+
+  // Open detail drawer on the service card: probe age is 7s on arrival.
+  act(() => {
+    fireEvent.click(screen.getByText("/data RAID0"));
+  });
+  expect(screen.getByText("7s ago")).toBeTruthy();
+
+  // Feed dies: 16s later on the iPad (14:50:16Z, still >9m behind server
+  // generated_at), feed age must read "updated 16s ago" (not "updated 0s ago")
+  // and drawer probe age must read "23s ago".
+  act(() => {
+    vi.advanceTimersByTime(16_000);
+  });
+  expect(screen.getByText(/Health feed stale/i)).toBeTruthy();
+  expect(screen.getByText("updated 16s ago")).toBeTruthy();
+  expect(screen.getByText("23s ago")).toBeTruthy();
+
+  // Now simulate the opposite skew: iPad clock is 10 minutes AHEAD of server
+  // (server generated_at = 14:40:20Z while iPad is at 14:50:16Z).
+  emitSocketSnapshot({
+    schema_version: 1,
+    generated_at: "2026-12-28T14:40:20Z",
+    overall: "ok",
+    services: [
+      {
+        id: "host-disk",
+        label: "/data RAID0",
+        status: "ok",
+        checked_at: "2026-12-28T14:40:18Z", // 2s before server generated_at
+        detail: "70% full",
+      },
+    ],
+    paths: [],
+  });
+
+  act(() => {
+    fireEvent.click(screen.getAllByText("/data RAID0")[0]);
+  });
+  expect(screen.queryByText(/Health feed stale/i)).toBeNull();
+  expect(screen.getByText("updated 0s ago")).toBeTruthy();
+  expect(screen.getByText("2s ago")).toBeTruthy();
 });

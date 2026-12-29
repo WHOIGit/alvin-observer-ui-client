@@ -151,15 +151,50 @@ export function isFeedStale(receivedAt, now = Date.now(), ttl = FEED_STALE_AFTER
   return now - receivedAt > ttl;
 }
 
-// "updated Xs ago" from an ISO timestamp.
-export function formatAge(iso, now = Date.now()) {
-  if (!iso) return "never";
-  const t = new Date(iso).getTime();
-  if (Number.isNaN(t)) return "never";
-  const secs = Math.max(0, Math.round((now - t) / 1000));
+export function formatDurationAgo(ms) {
+  if (ms === null || ms === undefined || Number.isNaN(ms)) return "never";
+  const secs = Math.max(0, Math.round(ms / 1000));
   if (secs < 60) return `${secs}s ago`;
   const mins = Math.floor(secs / 60);
   if (mins < 60) return `${mins}m ${secs % 60}s ago`;
   const hrs = Math.floor(mins / 60);
   return `${hrs}h ${mins % 60}m ago`;
+}
+
+// "updated Xs ago" from a client epoch (ms) or an ISO timestamp against a
+// matching clock reference.
+export function formatAge(timestamp, now = Date.now()) {
+  if (timestamp === null || timestamp === undefined || timestamp === "") {
+    return "never";
+  }
+  const t =
+    typeof timestamp === "number" ? timestamp : new Date(timestamp).getTime();
+  if (Number.isNaN(t)) return "never";
+  return formatDurationAgo(now - t);
+}
+
+// Age of a server-stamped probe `checked_at` without assuming client and server
+// clocks are synchronized (only that neither jumps): `(generated_at - checked_at)`
+// is pure server elapsed time, and `(now - receivedAt)` is pure client elapsed
+// time since the snapshot arrived.
+export function formatCheckAge(
+  checkedAtIso,
+  generatedAtIso,
+  receivedAt,
+  now = Date.now()
+) {
+  if (!checkedAtIso) return "never";
+  const checkedMs = new Date(checkedAtIso).getTime();
+  if (Number.isNaN(checkedMs)) return "never";
+  const genMs = generatedAtIso ? new Date(generatedAtIso).getTime() : NaN;
+  if (
+    !Number.isNaN(genMs) &&
+    typeof receivedAt === "number" &&
+    !Number.isNaN(receivedAt)
+  ) {
+    const serverAgeMs = Math.max(0, genMs - checkedMs);
+    const clientElapsedMs = Math.max(0, now - receivedAt);
+    return formatDurationAgo(serverAgeMs + clientElapsedMs);
+  }
+  return formatDurationAgo(now - checkedMs);
 }

@@ -6,7 +6,7 @@ import IconButton from "@mui/material/IconButton";
 import Typography from "@mui/material/Typography";
 import CloseIcon from "@mui/icons-material/Close";
 import StatusBadge from "./StatusBadge";
-import { STATUS, formatAge } from "./healthUi";
+import { STATUS, formatCheckAge } from "./healthUi";
 
 function Field({ label, children }) {
   if (children === null || children === undefined || children === "") return null;
@@ -32,7 +32,14 @@ function Field({ label, children }) {
 
 // Detail drawer for a clicked matrix cell or service card.
 // `selection`: { path, check } | { service } | null.
-export default function HealthDetailDrawer({ selection, stale = false, now = Date.now(), onClose }) {
+export default function HealthDetailDrawer({
+  selection,
+  generatedAt = null,
+  receivedAt = null,
+  stale = false,
+  now = Date.now(),
+  onClose,
+}) {
   const open = Boolean(selection);
   const isService = Boolean(selection && selection.service);
   const item = selection ? (isService ? selection.service : selection.check) : null;
@@ -80,7 +87,11 @@ export default function HealthDetailDrawer({ selection, stale = false, now = Dat
         <Divider sx={{ borderColor: "rgba(255,255,255,0.12)", mb: 1.5 }} />
 
         <Field label="Detail">{item?.detail}</Field>
-        <Field label="Updated">{item?.checked_at ? formatAge(item.checked_at, now) : null}</Field>
+        <Field label="Updated">
+          {item?.checked_at
+            ? formatCheckAge(item.checked_at, generatedAt, receivedAt, now)
+            : null}
+        </Field>
         {item && item.value !== null && item.value !== undefined ? (
           <Field label="Value">{String(item.value)}</Field>
         ) : null}
