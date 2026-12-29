@@ -2,9 +2,10 @@
 // via vitals-client (REST GET /health as fallback) and stores the latest
 // document plus its arrival time so the view can detect a stale feed.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MOCK_HEALTH, VITALS_REST_URL } from "../../config";
+import { MOCK_HEALTH } from "../../config";
 import {
   fetchHealthSnapshot,
+  getVitalsRestUrl,
   subscribeHealthSnapshot,
 } from "../../lib/vitals-client";
 import HEALTH_FIXTURE from "./healthFixture";
@@ -20,12 +21,21 @@ export default function useHealthSnapshot() {
   const [document, setDocument] = useState(MOCK_HEALTH ? HEALTH_FIXTURE : null);
   const [receivedAt, setReceivedAt] = useState(MOCK_HEALTH ? Date.now() : null);
   const lastSocketAtRef = useRef(0);
+  const lastGeneratedAtRef = useRef(
+    MOCK_HEALTH ? HEALTH_FIXTURE.generated_at : undefined
+  );
 
   const store = useCallback((doc, viaSocket) => {
     if (!doc) return;
-    if (viaSocket) lastSocketAtRef.current = Date.now();
+    // alvin-vitals GET /health and Socket.IO connect replay its cached _latest
+    // dict regardless of age; only treat a snapshot as newly received when its
+    // server generation timestamp actually advances.
+    if (doc.generated_at === lastGeneratedAtRef.current) return;
+    lastGeneratedAtRef.current = doc.generated_at;
+    const arrivedAt = Date.now();
+    if (viaSocket) lastSocketAtRef.current = arrivedAt;
     setDocument(doc);
-    setReceivedAt(Date.now());
+    setReceivedAt(arrivedAt);
   }, []);
 
   // --- Socket push (preferred) ---
@@ -41,13 +51,14 @@ export default function useHealthSnapshot() {
 
   // --- REST fallback poll (only when the socket has gone quiet) ---
   useEffect(() => {
-    if (MOCK_HEALTH || !VITALS_REST_URL) return undefined;
+    const restUrl = getVitalsRestUrl();
+    if (MOCK_HEALTH || !restUrl) return undefined;
     let cancelled = false;
 
     const poll = async () => {
       if (Date.now() - lastSocketAtRef.current < SOCKET_FRESH_MS) return;
       try {
-        const doc = await fetchHealthSnapshot(VITALS_REST_URL);
+        const doc = await fetchHealthSnapshot(restUrl);
         if (doc && !cancelled) store(doc, false);
       } catch (_) {
         // Leave the last document in place; staleness will grey the view.
