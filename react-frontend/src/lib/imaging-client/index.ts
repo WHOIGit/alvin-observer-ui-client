@@ -65,11 +65,3 @@ export type {
   WsEndpoint,
   WsEndpoints,
 } from "./types";
-
-export {
-  getObservabilityAttributes,
-  resetObservabilityContext,
-  setObservabilityContext,
-  stationIdToRole,
-} from "./observability-context";
-export type { ObservabilityContext } from "./observability-context";

@@ -7,7 +7,7 @@ import { useVideoStream } from "../features/camera-controls/WebRtcProvider";
 import {
   resetObservabilityContext,
   setObservabilityContext,
-} from "../lib/imaging-client";
+} from "../lib/observability-context";
 import WebRtcPlayer, { STALL_LIMIT, STATS_POLL_MS } from "./webrtcplayer";
 
 class FakeRTCPeerConnection extends EventTarget {

@@ -8,11 +8,11 @@ import cameraControlsReducer, {
   storeCamHeartbeat,
 } from "../camera-controls/cameraControlsSlice";
 import systemMessagesReducer from "../system-messages/systemMessagesSlice";
+import { STATIONS } from "../../lib/imaging-client";
 import {
-  STATIONS,
   getObservabilityAttributes,
   resetObservabilityContext,
-} from "../../lib/imaging-client";
+} from "../../lib/observability-context";
 import { renderWithProviders } from "../../../tests/renderWithProviders";
 import HighlightIdentityListener from "./HighlightIdentityListener.jsx";
 

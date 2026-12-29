@@ -1,6 +1,6 @@
 import { H } from "highlight.run";
 import { SpanStatusCode } from "@opentelemetry/api";
-import { getObservabilityAttributes } from "../lib/imaging-client";
+import { getObservabilityAttributes } from "../lib/observability-context";
 
 // Possible values passed to the optional `onStatusChange` callback.
 export const PLAYER_STATUS = {

@@ -6,9 +6,11 @@ import {
   STATIONS,
   ZOOM_CONTROLS,
   createImagingClient,
+} from "./index";
+import {
   resetObservabilityContext,
   setObservabilityContext,
-} from "./index";
+} from "../observability-context";
 import { restartServer } from "../restart-client";
 import { createSocketIoHarness } from "../../../tests/socket.io-harness";
 import { getInterceptor } from "../../../tests/ws-interceptor";

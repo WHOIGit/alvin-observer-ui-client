@@ -9,7 +9,7 @@ import React, {
 } from "react";
 import { H } from "highlight.run";
 // local imports
-import { getObservabilityAttributes } from "../../lib/imaging-client";
+import { getObservabilityAttributes } from "../../lib/observability-context";
 import WebRtcPlayer from "../../utils/webrtcplayer";
 import { VIDEO_STREAM_CONFIG } from "../../config.js";
 

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   resetObservabilityContext,
   setObservabilityContext,
-} from "../../lib/imaging-client";
+} from "../../lib/observability-context";
 import BrowserLifecycleListener from "./BrowserLifecycleListener.jsx";
 
 function spyManualSpans() {

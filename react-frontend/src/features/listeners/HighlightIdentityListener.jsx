@@ -4,7 +4,7 @@ import { H } from "highlight.run";
 import {
   setObservabilityContext,
   stationIdToRole,
-} from "../../lib/imaging-client";
+} from "../../lib/observability-context";
 import {
   selectActiveCamera,
   selectCamHeartbeatData,

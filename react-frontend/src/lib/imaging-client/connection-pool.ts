@@ -10,7 +10,7 @@ import type { Socket } from "socket.io-client";
 import { H } from "highlight.run";
 import { SpanStatusCode } from "@opentelemetry/api";
 import type { Span } from "@opentelemetry/api";
-import { getObservabilityAttributes } from "./observability-context";
+import { getObservabilityAttributes } from "../observability-context";
 import { EVENTS } from "./protocol";
 import type { WsEndpoints } from "./types";
 

@@ -15,7 +15,7 @@ import type { Socket } from "socket.io-client";
 import { H } from "highlight.run";
 import { SpanStatusCode, context, propagation } from "@opentelemetry/api";
 import type { Context, Span } from "@opentelemetry/api";
-import { getObservabilityAttributes } from "./observability-context";
+import { getObservabilityAttributes } from "../observability-context";
 import { createConnectionPool } from "./connection-pool";
 import type { ConnectionPool } from "./connection-pool";
 import {

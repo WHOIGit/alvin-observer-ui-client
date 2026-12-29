@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { H } from "highlight.run";
-import { getObservabilityAttributes } from "../../lib/imaging-client";
+import { getObservabilityAttributes } from "../../lib/observability-context";
 
 const SLEEP_CHECK_INTERVAL_MS = 2000;
 const DEEP_SLEEP_DRIFT_MS = 1000;

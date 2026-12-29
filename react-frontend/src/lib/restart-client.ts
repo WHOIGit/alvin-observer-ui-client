@@ -6,7 +6,7 @@
  */
 
 import { H } from "highlight.run";
-import { getObservabilityAttributes } from "./imaging-client";
+import { getObservabilityAttributes } from "./observability-context";
 
 /**
  * Trigger a fire-and-forget restart of the imaging server on the current host
