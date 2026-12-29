@@ -5,10 +5,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("issues a no-cors GET to the current host's /restart endpoint", async () => {
+test("issues a POST to the current host's /restart endpoint", async () => {
   const fetchSpy = vi
     .spyOn(globalThis, "fetch")
-    .mockResolvedValue({} as Response);
+    .mockResolvedValue({ ok: true, status: 200 } as Response);
 
   await restartServer();
 
@@ -16,8 +16,7 @@ test("issues a no-cors GET to the current host's /restart endpoint", async () =>
   expect(fetchSpy).toHaveBeenCalledWith(
     `https://${globalThis.location.hostname}/restart`,
     {
-      method: "GET",
-      mode: "no-cors",
+      method: "POST",
     }
   );
 });
@@ -25,12 +24,20 @@ test("issues a no-cors GET to the current host's /restart endpoint", async () =>
 test("allows overriding the target hostname", async () => {
   const fetchSpy = vi
     .spyOn(globalThis, "fetch")
-    .mockResolvedValue({} as Response);
+    .mockResolvedValue({ ok: true, status: 200 } as Response);
 
   await restartServer("128.128.184.62");
 
   expect(fetchSpy).toHaveBeenCalledWith("https://128.128.184.62/restart", {
-    method: "GET",
-    mode: "no-cors",
+    method: "POST",
   });
+});
+
+test("rejects on non-2xx responses", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue({
+    ok: false,
+    status: 500,
+  } as Response);
+
+  await expect(restartServer("128.128.184.62")).rejects.toThrow(/500/);
 });
