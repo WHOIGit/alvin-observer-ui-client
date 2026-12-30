@@ -66,6 +66,20 @@ export const cameraControlsSlice = createSlice({
   initialState: initialState,
   reducers: {
     setOwnStationId: (state, action) => {
+      if (
+        state.ownStationId !== null &&
+        action.payload !== state.ownStationId
+      ) {
+        // Heartbeats, active camera, recorder status, and settings belong to
+        // the station we are leaving; clear them so the new side re-initializes
+        // from its own heartbeat instead of rendering the previous side's state.
+        state.initialCamHeartbeats = {};
+        state.camHeartbeats = {};
+        state.activeCamera = null;
+        state.currentCamData = null;
+        state.recorderHeartbeatData = null;
+        state.recorderResponseError = false;
+      }
       state.ownStationId = action.payload;
       if (action.payload === STATIONS.PORT) {
         state.observerVideoSrc = VIDEO_STREAM_CONFIG.portObserverVideo;
