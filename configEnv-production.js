@@ -28,6 +28,6 @@ window.HIGHLIGHT_CONFIG = {
   environment: "production",
   backendUrl: `https://${window.location.hostname}/gaslight/public`,
   otlpEndpoint: `https://${window.location.hostname}/gaslight/otel`,
-  propagateWsTraceContext: false,
+  propagateWsTraceContext: true,
 };
 
